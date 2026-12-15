@@ -1876,6 +1876,8 @@
   let activeRoomCode = null;
   let roomListenerRef = null;
   let networkRoomsListenerRef = null;
+  let friendRequestsListenerRef = null;
+  let friendsListenerRef = null;
   let lastSyncedRound = 0;
   let lastSyncedLetter = '';
   let lastSyncedStatus = '';
@@ -1890,6 +1892,34 @@
   const forceRevealBtn = document.getElementById('force-reveal-btn');
   const onlineRoundBadge = document.getElementById('online-round-badge');
 
+  function listenToFriendUpdates() {
+    if (!db || !myPlayerId) return;
+    if (friendRequestsListenerRef) off(friendRequestsListenerRef);
+    if (friendsListenerRef) off(friendsListenerRef);
+
+    friendRequestsListenerRef = ref(db, `friendRequests/${myPlayerId}`);
+    onValue(friendRequestsListenerRef, (snap) => {
+      const reqs = snap.val() || {};
+      window._liveIncomingRequests = reqs;
+      const count = Object.keys(reqs).length;
+      if (count > 0 && window._lastFriendReqCount !== count) {
+        window._lastFriendReqCount = count;
+        window.setLiveEventText?.(`📨 وصلك طلب صداقة جديد (${count}) في مركز اللاعب > الأصدقاء!`);
+        window.playSoundEffect?.('hint');
+      } else if (count === 0) {
+        window._lastFriendReqCount = 0;
+      }
+      window.renderIncomingFriendRequestsLive?.(reqs);
+    });
+
+    friendsListenerRef = ref(db, `friends/${myPlayerId}`);
+    onValue(friendsListenerRef, (snap) => {
+      const friendsObj = snap.val() || {};
+      window._liveFirebaseFriends = friendsObj;
+      window.renderFirebaseFriendsLive?.(friendsObj);
+    });
+  }
+
   async function detectNetworkKey() {
     currentNetworkKey = 'global';
     if (!db) {
@@ -1900,6 +1930,7 @@
       ? '🌍 أونلاين مفتوح (من أي شبكة وأي مكان)'
       : '📴 لا يوجد اتصال بالإنترنت حالياً';
     listenToSameNetworkRooms();
+    listenToFriendUpdates();
   }
 
   window.addEventListener('online', () => {
@@ -2595,7 +2626,6 @@
       if (!snap.exists()) return false;
       const existingAnswers = snap.val()?.answers || {};
       const mergedAnswers = { ...existingAnswers, ...answersMap };
-      // تحديث بيانات اللاعب المستهدف تحديداً دون المساس بخانات اللاعب الحالي أو الواجهة المحلية
       await update(targetPlayerRef, {
         answers: mergedAnswers,
         typing: false
@@ -2627,22 +2657,37 @@
       return () => unsubscribe();
     },
     sendFriendRequest: async (targetPid) => {
-      if (!db || !myPlayerId) throw new Error('اتصل بغرفة أونلاين أولاً للحصول على Player ID');
-      if (!targetPid || targetPid === myPlayerId) throw new Error('لا يمكنك إضافة نفسك');
-      await set(ref(db, `friendRequests/${targetPid}/${myPlayerId}`), {from:myPlayerId, fromName:getPlayerName(), ts:Date.now(), status:'pending'});
+      if (!db || !myPlayerId) throw new Error('تعذر الاتصال بقاعدة البيانات حالياً');
+      const cleanTarget = String(targetPid || '').trim();
+      if (!cleanTarget || cleanTarget === myPlayerId) throw new Error('لا يمكنك إضافة نفسك');
+      await set(ref(db, `friendRequests/${cleanTarget}/${myPlayerId}`), {
+        from: myPlayerId,
+        fromName: getPlayerName(),
+        ts: Date.now(),
+        status: 'pending'
+      });
       return true;
     },
     getIncomingFriendRequests: async () => {
-      if (!db || !myPlayerId) throw new Error('اتصل بغرفة أونلاين أولاً');
-      const snap = await get(ref(db, `friendRequests/${myPlayerId}`)); return snap.val() || {};
+      if (!db || !myPlayerId) throw new Error('تعذر الاتصال بقاعدة البيانات حالياً');
+      const snap = await get(ref(db, `friendRequests/${myPlayerId}`));
+      return snap.val() || {};
     },
     acceptFriendRequest: async (fromPid, fromName) => {
-      if (!db || !myPlayerId) throw new Error('اتصل بغرفة أونلاين أولاً');
-      const now=Date.now();
+      if (!db || !myPlayerId) throw new Error('تعذر الاتصال بقاعدة البيانات حالياً');
+      const now = Date.now();
       await Promise.all([
-        set(ref(db, `friends/${myPlayerId}/${fromPid}`), {id:fromPid,name:String(fromName||'صديق').slice(0,24),since:now}),
-        set(ref(db, `friends/${fromPid}/${myPlayerId}`), {id:myPlayerId,name:getPlayerName(),since:now}),
+        set(ref(db, `friends/${myPlayerId}/${fromPid}`), { id: fromPid, name: String(fromName || 'صديق').slice(0, 24), since: now }),
+        set(ref(db, `friends/${fromPid}/${myPlayerId}`), { id: myPlayerId, name: getPlayerName(), since: now }),
         remove(ref(db, `friendRequests/${myPlayerId}/${fromPid}`))
+      ]);
+      return true;
+    },
+    removeFirebaseFriend: async (friendPid) => {
+      if (!db || !myPlayerId || !friendPid) return false;
+      await Promise.all([
+        remove(ref(db, `friends/${myPlayerId}/${friendPid}`)),
+        remove(ref(db, `friends/${friendPid}/${myPlayerId}`))
       ]);
       return true;
     },
@@ -2733,7 +2778,7 @@ const words = {
   "ت": [["تامر","توفيق","تيم","تحسين","تقي","تيسير","تمام","تليد","تاج الدين","تغلب","تسنيم","تميم","تورج"],["تقى","تهاني","تسنيم","تغريد","تمارا","تالا","تيماء","تولين","ترنيم","تبارك","تالة","تيسير","تليد"],["تاج","تلفاز","تليفون","تسريحة","ترمومتر","تمثال","ترس","تذكرة","تلسكوب","تابوت","توربين","تخت","تلفريك","تنجستين"],["تمساح","تيس","تونة","ترسة","تنين","تدرج","تيتان","تارانتولا","تعلب","تيمور"],["تين","تفاح","تمر","توت","ترمس","تبغ","تبلدي","تين شوكي","توت بري","توت أزرق","توت أحمر","تفاح أخضر","ترياق"],["تمر هندي","تورتة","تبولة","توست","تونة","تراميسو","تاكو","تيراميسو","تورتيلا","تقلية","ترمس مملح","تشكيلة مقبلات"],["تونس","تركيا","تنزانيا","تايلاند","تركمانستان","توغو","ترينيداد وتوباغو","تشيلي","تشاد","توفالو"]],
   "ث": [["ثابت","ثروت","ثائر","ثامر","ثنيان","ثاقب","ثواب","ثمين","ثعلبة"],["ثناء","ثريا","ثواب","ثمراء","ثراء","ثبات","ثمرة"],["ثلاجة","ثوب","ثريا","ثقاب","ثقالة","ثكنة","ثقب","ثوب تقليدي"],["ثعلب","ثعبان","ثور","ثيتل","ثبج","ثعلب الصحراء","ثعبان البحر"],["ثوم","ثيل","ثفاء","ثمام","ثوم معمر","ثمر العليق"],["ثريد","ثومية","ثرب","ثريا حلوى","ثوم مشوي","ثريد لحم"],["ثقافة ثيمبو","ثوماس","ثوميه"]],
   "ج": [["جمال","جاسم","جلال","جابر","جواد","جميل","جسار","جهاد","جعفر","جراح","جذوة","جرير","جلمود"],["جميلة","جهاد","جيهان","جوري","جنة","جمانة","جنى","جود","جواهر","جاسمين","جنان","جولي","جيداء","جويرية"],["جرس","جدار","جسر","جريدة","جوانتي","جراب","جرار","جهاز","جذع","جناح","جفنة","جراب نظارة","جهاز تحكم"],["جمل","جاموس","جرو","جراد","جرذ","جندب","جاكوار","جمل وحشي","جدي","جرو صغير","جعران"],["جرجير","جزر","جوافة","جوز هند","جلجلان","جلبان","جميز","جوز","جنزبيل","جزر أبيض"],["جبنة","جلاش","جمبري","جيلي","جريش","جوزية","جاطو","جبنة رومي","جبنة بيضاء","جمبري مقلي","جلاش باللحمة","جلاش حلو"],["جيبوتي","جورجيا","جامايكا","جزر القمر","جزر المالديف"]],
-  "ح": [["حسن","حسين","حازم","حمدي","حاتم","حسام","حامد","حليم","حبيب","حافظ","حنظلة","حسان","حذيفة","حكيم","حلمي"],["حنان","حبيبة","حور","حليمة","حسناء","حلا","حفصة","حياة","حكمت","حسنية","حورية","حمدة","حنين"],["حقيبة","حائط","حذاء","حبل","حاسوب","حزام","حجر","حوض","حلة","حافظة","حشوة","حقيبة ظهر","حلق"],["حصان","حمار","حمامة","حوت","حرباء","حلزون","حدأة","حمار وحشي","حوت أزرق","حجل","حبار","حشرة"],["حنظل","حلبة","حمص","حناء","حبق","حميض","حور","حشيشة الليمون","حمص الشام"],["حلوى","حواوشي","حمام محشي","حلاوة","حساء","حمص بالطحينة","حلاوة طحينية","حواوشي إسكندراني","حساء عدس","حساء دجاج"],["حبشة","حجاز","حضرموت"]],
+  "ح": [["حسن","حسين","حازم","حمدي","حاتم","حسام","حامد","حليم","حبيب","حافظ","حنظلة","حسان","حذيفة","حكيم","حلمي"],["حنان","حبيبة","حور","حليمة","حسناء","حلا","حفصة","حياة","حكمت","حسنية","حورية","حمدة","حنين"],["حقيبة","حائط","حذاء","حبل","حاسوب","حزام","حجر","حوض","حلة","حافظة","حشوة","حقيبة ظهر","حلق"],["حصان","حمار","حمامة","حوت","حرباء","حلزون","حدأة","حمار وحشي","حوت أزرق","حجل","حبار","حشرة"],["حنظل","حلبة","حمص","حناء","حبق","حميض","حور","حشيشة الليمون","حمص الشام"],["حلوى","حواوشي","حمام محشي","حلاوة","حساء","حمص بالطحينة","حلاوة طينية","حواوشي إسكندراني","حساء عدس","حساء دجاج"],["حبشة","حجاز","حضرموت"]],
   "خ": [["خالد","خليل","خطاب","خيري","خلف","خضر","خزيمة","خاشع","خالدون","خليفة","خفاجي"],["خلود","خديجة","خولة","ختام","خنساء","خيرية","خزامى"],["خاتم","خزانة","خيمة","خيط","خشب","خوذة","خنجر","خرطوم","خزنة","خزان مياه","خاتم ذهب"],["خروف","خنزير","خفاش","خنفساء","خلد","خطاف","خروف البحر","خفاش الفاكهة"],["خس","خيار","خوخ","خرشوف","خردل","خيزران","خروب","خزامى","خيار البحر"],["خبز","خبيزة","خوشاف","خروف مشوي","خشاف","خليط كيك","خبز بلدي","خبز محمص","خضار سوتيه"],["خليج عدن","خراسان","خوارزم"]],
   "د": [["داود","دانيال","دسوقي","درغام","درويش","دياب","دريد","داني","دلامة","دالي"],["داليا","دعاء","دينا","دنيا","دارين","ديمة","دلال","درة","دانية","دليلة"],["درج","دولاب","دبوس","دفتر","دراجة","درع","دلو","دباسة","دواسة","ديكور","دبلة"],["دب","ديك","دجاجة","دلفين","دودة","دبور","ديناصور","دب قطبي","دب بني","ديك رومي","دجاج"],["دوار الشمس","دراق","دوم","دخن","دفلى","دردار","دباء","دراج"],["دجاج","دونات","دولمة","دقة","دجاج مشوي","دبس","دجاج مقلي","دجاج بالكاري","دونات بالشوكولاتة"],["دومينيكا"]],
   "ذ": [["ذياب","ذاكر","ذكي","ذو الفقار","ذيب","ذمار","ذؤابة","ذو النون"],["ذكرى","ذهبية","ذات","ذكريات","ذلفاء","ذروة","ذكية"],["ذهب","ذراع","ذخيرة","ذيل","ذؤابة","ذراع آلي"],["ذئب","ذبابة","ذعلوق","ذباب","ذئب رمادي","ذئب قطبي"],["ذرة","ذقن الشايب","ذان","ذلب","ذرة صفراء","ذرة بيضاء"],["ذرة مشوية","ذرة مسلوقة","ذرة حلوة","ذرة بالزبدة","ذرة بالملح"],["ذمار","ذو قار"]],
@@ -4745,359 +4790,600 @@ switchPlayMode('lan');
       <div class="ah-card"><h3>🛍️ متجر الألقاب والشارات</h3><div class="ah-muted">اشترِ لقباً يظهر في ملفك باستخدام العملات الموجودة في محفظتك.</div><div id="ah-title-shop" class="ah-list"></div><div id="ah-equipped-title" class="ah-muted"></div></div>
     </section>
     <section id="ah-friends" class="ah-grid ah-hidden">
-      <div class="ah-card"><h3>👥 إضافة صديق</h3><div class="ah-muted">أدخل Player ID الخاص بصديقك لإرسال طلب صداقة حقيقي عبر Firebase.</div><div class="ah-row" style="margin-top:9px"><input id="ah-friend-player-id" maxlength="64" placeholder="Player ID للصديق"><button class="ah-btn primary" id="ah-send-friend">إرسال طلب</button></div><div id="ah-friend-note" class="ah-muted"></div><div class="ah-muted">رقمك: <b id="ah-my-player-id">اتصل بغرفة أونلاين لإظهار رقمك</b></div></div>
-      <div class="ah-card"><h3>📨 طلبات الصداقة الواردة</h3><div id="ah-incoming-friends" class="ah-list">سجّل اتصالك أونلاين لعرض الطلبات.</div></div>
-      <div class="ah-card"><h3>🤝 قائمة الأصدقاء</h3><div id="ah-friends-list" class="ah-list"></div><button class="ah-btn" id="ah-invite">📋 نسخ دعوة الغرفة</button><div class="ah-muted" id="ah-invite-note">الدعوة تستخدم كود الغرفة الحالي.</div></div>
+      <div class="ah-card"><h3>👥 إضافة صديق</h3><div class="ah-muted">أدخل Player ID الخاص بصديقك لإرسال طلب صداقة حقيقي عبر Firebase.</div><div class="ah-row" style="margin-top:9px"><input id="ah-friend-player-id" maxlength="64" placeholder="Player ID للصديق"><button class="ah-btn primary" id="ah-send-friend">إرسال طلب</button></div><div id="ah-friend-note" class="ah-muted"></div><div class="ah-muted" style="margin-top:8px">رقمك: <b id="ah-my-player-id">جاري التحميل...</b> <button type="button" class="ah-btn" id="ah-copy-my-id" style="padding:4px 9px;font-size:11px;">📋 نسخ رقمي</button></div></div>
+      <div class="ah-card"><h3>📨 طلبات الصداقة الواردة</h3><div id="ah-incoming-friends" class="ah-list">لا توجد طلبات واردة حالياً.</div></div>
+      <div class="ah-card"><h3>🤝 قائمة الأصدقاء</h3><div id="ah-friends-list" class="ah-list"></div><button class="ah-btn" id="ah-invite">📋 نسخ دعوة الغرفة للأصدقاء</button></div>
     </section>
-    <section id="ah-tournament" class="ah-grid ah-hidden"><div class="ah-card"><h3>🏅 بطولة بين الغرف</h3><div class="ah-muted">جهّز جدول بطولة محليًا.</div><div class="ah-row" style="margin-top:8px"><input id="ah-tournament-names" placeholder="أسماء اللاعبين، افصل بينهم بفاصلة"><button class="ah-btn primary" id="ah-create-tournament">إنشاء الجدول</button></div><div id="ah-bracket" class="ah-list"></div></div></section>
+    <section id="ah-tournament" class="ah-grid ah-hidden">
+      <div class="ah-card"><h3>🏅 بطولة أصدقاء / لاعبين</h3><div id="ah-t-setup" class="ah-row"><input id="ah-t-players" placeholder="أسماء اللاعبين مفصولة بفاصلة"><select id="ah-t-rounds"><option value="3">3 جولات</option><option value="5">5 جولات</option><option value="10" selected>10 جولات</option></select><button class="ah-btn primary" id="ah-t-start">بدء البطولة</button></div><div id="ah-t-status" class="ah-muted" style="margin-top:8px"></div><div id="ah-t-board" class="ah-list"></div><div class="ah-row" style="margin-top:9px"><button class="ah-btn primary" id="ah-t-round-btn" disabled>تسجيل الجولة الحالية</button><button class="ah-btn" id="ah-t-reset">بطولة جديدة</button></div></div>
+    </section>
+    <section id="ah-missions" class="ah-grid ah-hidden">
+      <div class="ah-card"><h3>🎯 المهام اليومية والأسبوعية</h3><div id="ah-missions-note" class="ah-muted">تتجدد المهام كل يوم وأسبوع وتمنحك XP وفلوس إضافية.</div><div id="ah-missions-list" class="ah-list"></div></div>
+    </section>
     <section id="ah-wheel" class="ah-grid ah-hidden">
-      <div class="ah-card"><h3>🎡 عجلة الأحداث العشوائية</h3><div class="ah-muted">اسحب حدثاً للجولة الحالية. في الغرفة الأونلاين سيظهر الحدث لباقي اللاعبين أيضاً.</div><div id="ah-event-result" style="font-size:18px;font-weight:900;color:#ffeaa7;margin:14px 0">العجلة جاهزة!</div><button class="ah-btn primary" id="ah-spin">🎡 لف العجلة</button></div>
+      <div class="ah-card"><h3>🎡 عجلة الأحداث العشوائية</h3><div id="ah-wheel-event" class="ah-muted" style="font-size:15px;color:#ffeaa7;font-weight:800;margin-bottom:8px">اضغط لإدارة العجلة وبدء حدث مفاجئ في الجولة.</div><div class="ah-row"><button class="ah-btn primary" id="ah-wheel-spin">🎡 أدر العجلة</button><button class="ah-btn" id="ah-wheel-share">📡 بث الحدث للغرفة</button></div><div id="ah-wheel-log" class="ah-list"></div></div>
     </section>
-    <section id="ah-eventlog" class="ah-grid ah-hidden"><div class="ah-card"><h3>📜 سجل التحديات</h3><div id="ah-event-log" class="ah-list"></div></div></section>
-    <section id="ah-custom" class="ah-grid ah-hidden">
-      <div class="ah-card"><h3>🎨 ثيمات اللعبة</h3><div class="ah-muted">اختار لوناً للواجهة. الاختيار يُحفظ على جهازك.</div><div class="ah-list"><button class="ah-btn" data-ah-theme="violet">💜 بنفسجي</button><button class="ah-btn" data-ah-theme="emerald">💚 زمردي</button><button class="ah-btn" data-ah-theme="ocean">💙 محيطي</button><button class="ah-btn" data-ah-theme="sunset">🧡 غروب</button></div></div>
-      <div class="ah-card"><h3>🏷️ لقبك المجهز</h3><div id="ah-profile-title" style="font-size:20px;color:#ffeaa7;font-weight:900">لا يوجد لقب</div><div class="ah-muted">الألقاب المشتراة تظهر هنا وفي لوحة ملفك.</div></div>
+    <section id="ah-chest" class="ah-grid ah-hidden">
+      <div class="ah-card"><h3>🎁 صندوق الجوائز</h3><div class="ah-muted">افتح صندوقاً يومياً أو اشترِ صندوقاً بالعملات للحصول على ألقاب وفلوس وXP.</div><div class="ah-row" style="margin-top:9px"><button class="ah-btn primary" id="ah-chest-free">🎁 الصندوق اليومي المجاني</button><button class="ah-btn" id="ah-chest-paid">💎 صندوق مميز (200 🪙)</button></div><div id="ah-chest-result" class="ah-list"></div></div>
     </section>
-    <section id="ah-missions" class="ah-grid ah-hidden"><div class="ah-card"><h3>🎯 المهام اليومية والأسبوعية</h3><div id="ah-daily-missions" class="ah-list"></div><h4>المهام الأسبوعية</h4><div id="ah-weekly-missions" class="ah-list"></div></div></section>
-    <section id="ah-pass" class="ah-grid ah-hidden"><div class="ah-card"><h3>🎟️ Battle Pass — الموسم الحالي</h3><div id="ah-season-label" class="ah-muted"></div><div id="ah-pass-progress" class="ah-progress"><span></span></div><div id="ah-pass-level" class="ah-muted"></div><div id="ah-pass-rewards" class="ah-list"></div></div></section>
-    <section id="ah-chest" class="ah-grid ah-hidden"><div class="ah-card"><h3>🎁 صندوق المفاجآت</h3><div id="ah-chest-status" class="ah-muted">صندوق يومي بمكافأة عشوائية.</div><button class="ah-btn primary" id="ah-open-chest">افتح الصندوق</button></div></section>
-    <section id="ah-bots" class="ah-grid ah-hidden"><div class="ah-card"><h3>🤖 مستوى تحدي البوتات</h3><div class="ah-muted">اختيار مستوى صعوبة البوتات المتاح في اللعب الفردي.</div><select id="ah-bot-difficulty"><option value="easy">سهل</option><option value="normal">متوازن</option><option value="hard">صعب</option><option value="expert">خبير</option></select><div id="ah-bot-note" class="ah-muted">يُحفظ اختيارك على هذا الجهاز.</div></div></section>
-    <section id="ah-seasons" class="ah-grid ah-hidden"><div class="ah-card"><h3>🗓️ المواسم والأحداث</h3><div id="ah-season-events" class="ah-list"></div></div></section>
+    <section id="ah-pass" class="ah-grid ah-hidden">
+      <div class="ah-card"><h3>🎟️ تذكرة الموسم (Battle Pass)</h3><div id="ah-pass-info" class="ah-muted"></div><div class="ah-progress"><span id="ah-pass-bar"></span></div><div id="ah-pass-tiers" class="ah-list"></div></div>
+    </section>
+    <section id="ah-bots" class="ah-grid ah-hidden">
+      <div class="ah-card"><h3>🤖 ذكاء البوتات وشخصياتهم</h3><div class="ah-row"><select id="ah-bot-persona"><option value="balanced">متوازن</option><option value="speed">سريع</option><option value="scholar">موسوعي</option><option value="trickster">مراوغ</option></select><select id="ah-bot-mistakes"><option value="normal">أخطاء طبيعية</option><option value="low">أخطاء قليلة</option><option value="high">أخطاء كثيرة</option></select><button class="ah-btn primary" id="ah-bot-save">حفظ شخصية البوت</button></div><div id="ah-bot-note" class="ah-muted" style="margin-top:8px"></div></div>
+    </section>
+    <section id="ah-seasons" class="ah-grid ah-hidden">
+      <div class="ah-card"><h3>🗓️ المواسم وتحدياتها</h3><div id="ah-season-box" class="ah-muted"></div><div class="ah-row" style="margin-top:9px"><button class="ah-btn primary" id="ah-season-claim">استلام مكافأة الموسم</button></div><div id="ah-season-note" class="ah-muted" style="margin-top:8px"></div></div>
+    </section>
     <section id="ah-league" class="ah-grid ah-hidden">
-      <div class="ah-card"><h3>🏆 الدوري المحلي</h3><div class="ah-muted">تصنيف محفوظ على هذا الجهاز حسب نتائجك المسجلة هنا، وليس تصنيفاً عالمياً موحداً.</div><div id="ah-league-board" class="ah-list"></div></div>
-      
+      <div class="ah-card"><h3>🏆 الدوري الأسبوعي</h3><div id="ah-league-info" class="ah-muted"></div><div id="ah-league-table" class="ah-list"></div><div class="ah-row" style="margin-top:9px"><button class="ah-btn primary" id="ah-league-play">تسجيل نتيجة الجولة في الدوري</button></div></div>
     </section>
-    <section id="ah-spectate" class="ah-grid ah-hidden"><div class="ah-card"><h3>👀 مشاهدة جولات الأصدقاء</h3><div class="ah-muted">ميزة المشاهدة المباشرة تحتاج ربطاً آمناً بخدمة الغرف في Firebase.</div><div id="ah-spectate-status" class="ah-muted">غير متصل بخدمة مشاهدة مباشرة.</div></div></section>
+    <section id="ah-spectate" class="ah-grid ah-hidden">
+      <div class="ah-card"><h3>👀 وضع المشاهدة والتعليق</h3><div class="ah-row"><button class="ah-btn" id="ah-spec-toggle">تفعيل / إيقاف المشاهدة</button><select id="ah-spec-cheer"><option value="🔥 يلا يا أبطال!">🔥 يلا يا أبطال!</option><option value="👏 إجابة أسطورية!">👏 إجابة أسطورية!</option><option value="⚡ سرعة البرق!">⚡ سرعة البرق!</option></select><button class="ah-btn primary" id="ah-spec-send">إرسال تشجيع</button></div><div id="ah-spec-note" class="ah-muted" style="margin-top:8px"></div></div>
+    </section>
+    <section id="ah-custom" class="ah-grid ah-hidden">
+      <div class="ah-card"><h3>🎨 تخصيص الأتوبيس</h3><div class="ah-row"><input id="ah-custom-cat" maxlength="24" placeholder="اسم فئة إضافية (مثلاً: لون / مهنة)"><button class="ah-btn primary" id="ah-custom-add">إضافة فئة</button></div><div id="ah-custom-cats" class="ah-list"></div><div class="ah-row" style="margin-top:9px"><select id="ah-card-style"><option value="default">افتراضي</option><option value="neon">نيون</option><option value="royal">ملكي</option></select><button class="ah-btn" id="ah-card-apply">تطبيق شكل البطاقات</button></div></div>
+    </section>
     <section id="ah-helper" class="ah-grid ah-hidden">
-      <div class="ah-card"><h3>💡 مساعد الكلمات الذكي</h3><div class="ah-muted">يقترح كلمات من قاموس اللعبة حسب الحرف والفئة. اعتبرها تلميحات، واكتب إجابتك بنفسك.</div><div class="ah-row" style="margin-top:8px"><select id="ah-helper-category"></select><button class="ah-btn primary" id="ah-suggest">اقترح كلمة</button></div><div id="ah-suggestion" style="font-size:21px;color:#55efc4;font-weight:900;margin-top:14px">اختار فئة واضغط اقتراح.</div><div id="ah-suggestion-note" class="ah-muted"></div></div>
-      <div class="ah-card"><h3>🔤 الحرف الحالي</h3><div id="ah-current-letter" style="font-size:42px;color:#ffeaa7;font-weight:900;text-align:center">—</div><div class="ah-muted">المساعد يقرأ الحرف الحالي مباشرة من لوحة اللعب.</div></div>
+      <div class="ah-card"><h3>💡 المساعد الذكي للكلمات</h3><div class="ah-row"><select id="ah-help-cat"></select><button class="ah-btn primary" id="ah-help-gen">اقتراح كلمة للحرف الحالي</button></div><div id="ah-help-out" class="ah-muted" style="margin-top:9px;font-size:14px"></div></div>
+      <div class="ah-card"><h3>📖 سجل الكلمات الصحيحة</h3><div id="ah-wordbook" class="ah-list"></div></div>
     </section>
   </div>
 </div>
-
 <script>
-(function initAtobisPlayerHub(){
-  const $ = id => document.getElementById(id);
-  const hub = $('atobis-hub');
-  if (!hub) return;
-  const STORE_KEY = 'atobis_player_meta_v1';
-  const defaultState = {xp:0,rounds:0,wins:0,bestScore:0,streak:0,lastDay:'',dailyCount:0,achievements:[],ownedTitles:[],equippedTitle:'',friends:[],eventLog:[],theme:'violet'};
-  let state;
-  try { state = {...defaultState, ...JSON.parse(localStorage.getItem(STORE_KEY) || '{}')}; } catch(e) { state = {...defaultState}; }
-  const save = () => localStorage.setItem(STORE_KEY, JSON.stringify(state));
-  const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`; };
-
-  const TITLES = [
-    {id:'starter',label:'🌟 مبتدئ الأتوبيس',cost:0},
-    {id:'swift',label:'⚡ سريع البديهة',cost:20},
-    {id:'scholar',label:'🧠 موسوعة الحروف',cost:45},
-    {id:'captain',label:'🚌 كابتن الأتوبيس',cost:80},
-    {id:'legend',label:'👑 أسطورة الكلمات',cost:150}
-  ];
+(() => {
+  const HUB_KEY = 'atobis_hub_v1';
+  const CATS = ['boy','girl','object','animal','plant','food','country'];
+  const CAT_AR = { boy:'ولد', girl:'بنت', object:'جماد', animal:'حيوان', plant:'نبات', food:'أكلة', country:'بلد' };
   const ACHIEVEMENTS = [
-    {id:'first_round',label:'🎮 أول جولة'},{id:'five_rounds',label:'🔥 5 جولات'},{id:'twenty_rounds',label:'🏆 20 جولة'},
-    {id:'first_win',label:'🥇 أول فوز'},{id:'fifty_pts',label:'💎 50 نقطة في جولة'},{id:'streak_3',label:'⚡ سلسلة 3 انتصارات'},
-    {id:'collector',label:'🏷️ جامع الألقاب'}
+    { id:'first_finish', name:'🏁 أول كومبليت', desc:'أنهِ جولة واحدة', check: s => s.rounds >= 1 },
+    { id:'streak_3', name:'🔥 سلسلة 3', desc:'حقق 3 جولات متتالية', check: s => s.streak >= 3 },
+    { id:'wordsmith', name:'✍️ كاتب سريع', desc:'اكتب 25 كلمة صحيحة', check: s => s.validWords >= 25 },
+    { id:'rich', name:'🪙 ثري الأتوبيس', desc:'اجمع 100 عملة في المحفظة', check: s => (window.getCoinsBalance?.() || 0) >= 100 },
+    { id:'pro', name:'👑 بطل الحروف', desc:'صل للمستوى 5', check: s => xpToLevel(s.xp).level >= 5 }
   ];
-  const EVENTS = [
-    '⚡ جولة سرعة: ركّز على كتابة إجابات واضحة وبسيطة.',
-    '💎 إجابات مميزة: حاول تجيب كلمات مش مكررة مع المنافسين.',
-    '🌍 تحدي البلاد والمدن: ابدأ بخانة البلد أولاً.',
-    '🍎 تحدي الأكلات والنباتات: ركّز على الأسماء الدقيقة.',
-    '🎲 جولة حظ: الحرف يحدد إيقاع الجولة الحالية.'
+  const TITLE_SHOP = [
+    { id:'starter', name:'🌟 قناص البداية', cost:30 },
+    { id:'speedster', name:'⚡ صاروخ الكلمات', cost:70 },
+    { id:'scholar', name:'🧠 موسوعة الحروف', cost:120 },
+    { id:'legend', name:'👑 أسطورة الأتوبيس', cost:200 }
   ];
-  const THEMES = {
-    violet:['#26345b','#101525','#8b7cff'], emerald:['#1b4332','#081c15','#24b78b'],
-    ocean:['#1f3a4d','#0b151d','#4db8ff'], sunset:['#5c2b14','#1c0b05','#f39c12']
+
+  function xpToLevel(xp) {
+    let level = 1, needed = 100, rem = Math.max(0, Number(xp) || 0);
+    while (rem >= needed) { rem -= needed; level++; needed = Math.round(needed * 1.25); }
+    return { level, rem, needed };
+  }
+
+  function loadState() {
+    const today = new Date().toISOString().slice(0,10);
+    const def = {
+      xp:0, rounds:0, streak:0, validWords:0, lastDay:today, dailyDone:0, dailyTarget:3,
+      achievements:[], ownedTitles:['starter'], equippedTitle:'starter',
+      friends:[], tournament:null, chat:[], customCats:[], cardStyle:'default', wordbook:[],
+      missions:{ day:today, week:weekKey(), d1:0, d2:0, w1:0, claimed:{} },
+      wheelLog:[], chestDay:'', passXp:0, passClaimed:[],
+      botPersona:'balanced', botMistakes:'normal', seasonClaimed:false,
+      league:{ week:weekKey(), points:0 }, spectator:false
+    };
+    try {
+      const s = Object.assign(def, JSON.parse(localStorage.getItem(HUB_KEY) || '{}'));
+      s.missions = Object.assign({ day:today, week:weekKey(), d1:0, d2:0, w1:0, claimed:{} }, s.missions || {});
+      s.league = Object.assign({ week:weekKey(), points:0 }, s.league || {});
+      if (s.lastDay !== today) { s.lastDay = today; s.dailyDone = 0; }
+      if (s.missions.day !== today) { s.missions.day = today; s.missions.d1 = 0; s.missions.d2 = 0; }
+      if (s.missions.week !== weekKey()) { s.missions.week = weekKey(); s.missions.w1 = 0; s.missions.claimed = {}; }
+      if (s.league.week !== weekKey()) { s.league = { week:weekKey(), points:0 }; }
+      return s;
+    } catch { return def; }
+  }
+  let state = loadState();
+  function saveState() { localStorage.setItem(HUB_KEY, JSON.stringify(state)); }
+
+  function weekKey() {
+    const d = new Date(), oneJan = new Date(d.getFullYear(), 0, 1);
+    const w = Math.ceil((((d - oneJan) / 86400000) + oneJan.getDay() + 1) / 7);
+    return `${d.getFullYear()}-W${w}`;
+  }
+  function currentSeason() {
+    const m = new Date().getMonth();
+    if (m < 3) return { id:'spring', name:'🌸 موسم الربيع', bonus:'إجابات النبات والبلاد +XP' };
+    if (m < 6) return { id:'summer', name:'☀️ موسم الصيف', bonus:'سرعة الجولات +مكافآت' };
+    if (m < 9) return { id:'autumn', name:'🍂 موسم الخريف', bonus:'تحدي الكلمات النادرة' };
+    return { id:'winter', name:'❄️ موسم الشتاء', bonus:'مضاعفة حماس البطولات' };
+  }
+  function awardXp(amount) {
+    const add = Math.max(0, Number(amount) || 0);
+    state.xp += add;
+    state.passXp = (state.passXp || 0) + add;
+    state.league.points = (state.league.points || 0) + Math.max(1, Math.round(add / 5));
+    checkAchievements();
+    saveState();
+    renderAll();
+  }
+  function checkAchievements() {
+    ACHIEVEMENTS.forEach(a => {
+      if (!state.achievements.includes(a.id) && a.check(state)) {
+        state.achievements.push(a.id);
+        window.addPermanentTitles?.([a.name]);
+      }
+    });
+  }
+  function currentLetter() {
+    return (document.getElementById('letter')?.textContent || 'ا').trim();
+  }
+  function normalizeAr(s) {
+    return String(s || '').trim().replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/\s+/g,' ');
+  }
+  function looksValidWord(val, ch) {
+    const v = String(val || '').trim();
+    if (v.length < 2) return false;
+    const c = normalizeAr(ch);
+    return !c || normalizeAr(v).startsWith(c);
+  }
+
+  const hub = document.getElementById('atobis-hub');
+  document.getElementById('atobis-hub-launcher').onclick = () => { hub.classList.add('open'); renderAll(); };
+  document.getElementById('ah-close').onclick = () => hub.classList.remove('open');
+  hub.onclick = e => { if (e.target === hub) hub.classList.remove('open'); };
+
+  document.querySelectorAll('.ah-tab').forEach(tab => {
+    tab.onclick = () => {
+      document.querySelectorAll('.ah-tab').forEach(t => t.classList.remove('active'));
+      tab.classList.add('active');
+      document.querySelectorAll('#atobis-hub section').forEach(sec => sec.classList.add('ah-hidden'));
+      document.getElementById('ah-' + tab.dataset.ahTab).classList.remove('ah-hidden');
+      renderAll();
+    };
+  });
+
+  function renderProgress() {
+    const lv = xpToLevel(state.xp);
+    document.getElementById('ah-level').textContent = `المستوى ${lv.level}`;
+    document.getElementById('ah-xp').textContent = `إجمالي الخبرة: ${state.xp} XP`;
+    document.getElementById('ah-xp-bar').style.width = `${Math.min(100, Math.round((lv.rem / lv.needed) * 100))}%`;
+    document.getElementById('ah-next-xp').textContent = `باقي ${lv.needed - lv.rem} XP للمستوى ${lv.level + 1}`;
+    document.getElementById('ah-stats').innerHTML = [
+      `الجولات المكتملة: <b>${state.rounds}</b>`,
+      `أطول سلسلة جولات: <b>${state.streak}</b>`,
+      `الكلمات الصحيحة: <b>${state.validWords}</b>`,
+      `العملات المتاحة: <b>${window.getCoinsBalance?.() || 0} 🪙</b>`
+    ].map(x => `<div class="ah-item">${x}</div>`).join('');
+    document.getElementById('ah-daily').textContent = `أنهِ ${state.dailyTarget} جولات اليوم (${state.dailyDone}/${state.dailyTarget})`;
+    document.getElementById('ah-daily-bar').style.width = `${Math.min(100, Math.round((state.dailyDone / state.dailyTarget) * 100))}%`;
+    document.getElementById('ah-daily-reward').textContent = state.dailyDone >= state.dailyTarget ? '✅ تم إكمال تحدي اليوم!' : '🎁 مكافأة الإكمال: +60 XP و +15 عملة';
+    document.getElementById('ah-achievements').innerHTML = ACHIEVEMENTS.map(a => {
+      const done = state.achievements.includes(a.id);
+      return `<div class="ah-item"><span><b>${a.name}</b><br><span class="ah-muted">${a.desc}</span></span><span>${done ? '✅ مفتوح' : '🔒'}</span></div>`;
+    }).join('');
+    const eq = TITLE_SHOP.find(t => t.id === state.equippedTitle) || TITLE_SHOP[0];
+    document.getElementById('ah-equipped-title').textContent = `اللقب المجهّز: ${eq.name}`;
+    document.getElementById('ah-title-shop').innerHTML = TITLE_SHOP.map(t => {
+      const owned = state.ownedTitles.includes(t.id);
+      const active = state.equippedTitle === t.id;
+      return `<div class="ah-item"><span><b>${t.name}</b></span>${owned
+        ? `<button class="ah-btn" data-equip="${t.id}">${active ? 'مجهّز ✓' : 'تجهيز'}</button>`
+        : `<button class="ah-btn primary" data-buy-title="${t.id}">شراء (${t.cost} 🪙)</button>`}</div>`;
+    }).join('');
+    document.querySelectorAll('[data-buy-title]').forEach(b => b.onclick = () => {
+      const item = TITLE_SHOP.find(x => x.id === b.dataset.buyTitle);
+      if (!item || !window.spendCoins?.(item.cost)) return alert('عملاتك غير كافية');
+      state.ownedTitles.push(item.id);
+      state.equippedTitle = item.id;
+      window.addPermanentTitles?.([item.name]);
+      saveState(); renderAll();
+    });
+    document.querySelectorAll('[data-equip]').forEach(b => b.onclick = () => {
+      state.equippedTitle = b.dataset.equip;
+      const item = TITLE_SHOP.find(x => x.id === b.dataset.equip);
+      if (item) window.addPermanentTitles?.([item.name]);
+      saveState(); renderAll();
+    });
+  }
+
+  function renderIncomingFriendRequestsLive(reqsObj) {
+    const box = document.getElementById('ah-incoming-friends');
+    if (!box) return;
+    const entries = Object.entries(reqsObj || {});
+    if (entries.length === 0) {
+      box.innerHTML = '<div class="ah-muted">لا توجد طلبات صداقة واردة حالياً.</div>';
+      return;
+    }
+    box.innerHTML = entries.map(([fromId, req]) => `
+      <div class="ah-item">
+        <span><b>${req.fromName || 'لاعب'}</b><br><span class="ah-muted">ID: ${fromId}</span></span>
+        <span class="ah-row">
+          <button class="ah-btn primary" data-accept-friend="${fromId}" data-accept-name="${req.fromName || 'صديق'}" style="padding:5px 9px;font-size:11px;">قبول ✓</button>
+        </span>
+      </div>
+    `).join('');
+    box.querySelectorAll('[data-accept-friend]').forEach(btn => {
+      btn.onclick = async () => {
+        const pid = btn.dataset.acceptFriend;
+        const pname = btn.dataset.acceptName;
+        try {
+          await window.onlineManager?.acceptFriendRequest?.(pid, pname);
+          window.setLiveEventText?.(`🤝 أصبحت أنت و (${pname}) أصدقاء!`);
+        } catch (err) {
+          alert(err.message || 'تعذر قبول الطلب');
+        }
+      };
+    });
+  }
+  window.renderIncomingFriendRequestsLive = renderIncomingFriendRequestsLive;
+
+  function renderFirebaseFriendsLive(friendsObj) {
+    const list = document.getElementById('ah-friends-list');
+    if (!list) return;
+    const myPid = window.onlineManager?.getMyPlayerId?.() || '';
+    const myIdEl = document.getElementById('ah-my-player-id');
+    if (myIdEl && myPid) myIdEl.textContent = myPid;
+
+    const fbFriends = Object.values(friendsObj || {});
+    const merged = [...fbFriends];
+    (state.friends || []).forEach(localF => {
+      if (!merged.some(m => m.id === localF.id)) merged.push(localF);
+    });
+
+    if (!merged.length) {
+      list.innerHTML = '<div class="ah-muted">لا يوجد أصدقاء بعد — أرسل طلب صداقة باستخدام Player ID لصديقك.</div>';
+      return;
+    }
+    list.innerHTML = merged.map(f => `<div class="ah-item"><span>👤 <b>${f.name}</b> <span class="ah-muted">(${f.id})</span></span><button class="ah-btn" data-del-friend="${f.id}">حذف</button></div>`).join('');
+    list.querySelectorAll('[data-del-friend]').forEach(b => b.onclick = async () => {
+      const targetId = b.dataset.delFriend;
+      state.friends = state.friends.filter(x => x.id !== targetId);
+      saveState();
+      await window.onlineManager?.removeFirebaseFriend?.(targetId).catch(() => {});
+      renderFirebaseFriendsLive(window._liveFirebaseFriends || {});
+    });
+  }
+  window.renderFirebaseFriendsLive = renderFirebaseFriendsLive;
+
+  function renderFriends() {
+    const myPid = window.onlineManager?.getMyPlayerId?.() || localStorage.getItem('atobis_player_id') || '';
+    const myIdEl = document.getElementById('ah-my-player-id');
+    if (myIdEl) myIdEl.textContent = myPid;
+
+    const copyBtn = document.getElementById('ah-copy-my-id');
+    if (copyBtn) {
+      copyBtn.onclick = () => {
+        navigator.clipboard?.writeText(myPid);
+        const note = document.getElementById('ah-friend-note');
+        if (note) note.textContent = `📋 تم نسخ رقمك (${myPid})! ابعته لصاحبك ليضيفك.`;
+      };
+    }
+
+    renderIncomingFriendRequestsLive(window._liveIncomingRequests || {});
+    renderFirebaseFriendsLive(window._liveFirebaseFriends || {});
+  }
+
+  document.getElementById('ah-send-friend').onclick = async () => {
+    const inp = document.getElementById('ah-friend-player-id');
+    const note = document.getElementById('ah-friend-note');
+    const targetId = (inp.value || '').trim();
+    if (!targetId) return;
+    try {
+      await window.onlineManager?.sendFriendRequest?.(targetId);
+      inp.value = '';
+      if (note) note.textContent = `✅ تم إرسال طلب الصداقة إلى (${targetId})! سيظهر لديه فوراً.`;
+    } catch (err) {
+      if (note) note.textContent = `⚠️ ${err.message || 'تعذر إرسال الطلب الآن'}`;
+    }
+  };
+  document.getElementById('ah-invite').onclick = () => {
+    const code = window.onlineManager?.getRoomCode?.();
+    const txt = code ? `انضم معي في أتوبيس كوبليت! كود الغرفة: ${code}` : 'تعالى نلعب أتوبيس كوبليت أونلاين!';
+    navigator.clipboard?.writeText(txt);
+    alert('تم نسخ نص الدعوة');
   };
 
-  function getCoins(){
-    if (typeof window.getCoinsBalance === 'function') return Number(window.getCoinsBalance()) || 0;
-    const el = $('coins-balance-val');
-    return el ? (parseInt(el.textContent, 10) || 0) : 0;
+  function renderTournament() {
+    const t = state.tournament, board = document.getElementById('ah-t-board'), st = document.getElementById('ah-t-status'), btn = document.getElementById('ah-t-round-btn');
+    if (!t) { st.textContent = 'أدخل أسماء اللاعبين وعدد الجولات لبدء بطولة.'; board.innerHTML = ''; btn.disabled = true; return; }
+    st.textContent = `الجولة ${Math.min(t.played + 1, t.rounds)} من ${t.rounds}`;
+    btn.disabled = t.played >= t.rounds;
+    const sorted = [...t.players].sort((a,b) => b.pts - a.pts);
+    board.innerHTML = sorted.map((p,i) => `<div class="ah-item"><span>#${i+1} <b>${p.name}</b></span><b>${p.pts} نقطة</b></div>`).join('');
   }
-  function setCoins(nextVal){
-    const val = Math.max(0, Math.round(Number(nextVal) || 0));
-    if (typeof window.setCoinsBalance === 'function') window.setCoinsBalance(val);
-    else {
-      localStorage.setItem('atobis_coins_wallet', String(val));
-      if ($('coins-balance-val')) $('coins-balance-val').textContent = String(val);
-    }
-    renderProgress();
-  }
-  function applyTheme(name){
-    const t = THEMES[name] || THEMES.violet;
-    document.documentElement.style.setProperty('--bg-primary', t[0]);
-    document.documentElement.style.setProperty('--bg-secondary', t[1]);
-    document.documentElement.style.setProperty('--accent-glow', t[2]);
-    state.theme = name; save();
+  document.getElementById('ah-t-start').onclick = () => {
+    const names = document.getElementById('ah-t-players').value.split(',').map(s => s.trim()).filter(Boolean);
+    if (names.length < 2) return alert('اكتب لاعبين على الأقل مفصولين بفاصلة');
+    state.tournament = { rounds: Number(document.getElementById('ah-t-rounds').value) || 5, played: 0, players: names.map(name => ({ name, pts: 0 })) };
+    saveState(); renderTournament();
+  };
+  document.getElementById('ah-t-round-btn').onclick = () => {
+    const t = state.tournament; if (!t || t.played >= t.rounds) return;
+    t.players.forEach(p => {
+      const v = prompt(`نقاط ${p.name} في الجولة ${t.played + 1}:`, '10');
+      p.pts += Math.max(0, Number(v) || 0);
+    });
+    t.played++; awardXp(25); saveState(); renderTournament();
+  };
+  document.getElementById('ah-t-reset').onclick = () => { state.tournament = null; saveState(); renderTournament(); };
+
+  function renderMissions() {
+    const m = state.missions;
+    const items = [
+      { id:'d1', title:'🎯 مهمة اليوم: أكمل جولتين', cur:m.d1, goal:2, xp:50, coins:15 },
+      { id:'d2', title:'✍️ مهمة اليوم: اكتب 10 كلمات صحيحة', cur:m.d2, goal:10, xp:60, coins:20 },
+      { id:'w1', title:'🏆 مهمة الأسبوع: أكمل 12 جولة', cur:m.w1, goal:12, xp:180, coins:60 }
+    ];
+    document.getElementById('ah-missions-list').innerHTML = items.map(it => {
+      const done = it.cur >= it.goal, claimed = !!m.claimed[it.id];
+      return `<div class="ah-item"><span><b>${it.title}</b><br><span class="ah-muted">${Math.min(it.cur,it.goal)}/${it.goal} • +${it.xp} XP • +${it.coins} 🪙</span></span>${claimed ? '<span>تم الاستلام ✓</span>' : `<button class="ah-btn primary" data-claim-m="${it.id}" ${done?'':'disabled'}>استلام</button>`}</div>`;
+    }).join('');
+    document.querySelectorAll('[data-claim-m]').forEach(b => b.onclick = () => {
+      const it = items.find(x => x.id === b.dataset.claimM);
+      if (!it || m.claimed[it.id] || it.cur < it.goal) return;
+      m.claimed[it.id] = true;
+      window.addCoinsToWallet?.(it.coins, it.title);
+      awardXp(it.xp); saveState(); renderMissions();
+    });
   }
 
-  let scoredRound = false, lastScoreSnapshot = -1;
-  function checkAchievements(){
-    const add = id => { if (!state.achievements.includes(id)) state.achievements.push(id); };
-    if (state.rounds >= 1) add('first_round'); if (state.rounds >= 5) add('five_rounds'); if (state.rounds >= 20) add('twenty_rounds');
-    if (state.wins >= 1) add('first_win'); if (state.bestScore >= 50) add('fifty_pts'); if (state.streak >= 3) add('streak_3');
-    if (state.ownedTitles.length >= 2) add('collector');
+  const WHEEL_EVENTS = ['⚡ جولة سرعة: أجب بأسرع ما يمكن!','💎 مضاعفة حماس الجولة الحالية!','🎯 تحدي الحروف النادرة!','🌟 كل إجابة صحيحة تمنحك خبرة إضافية!','🎲 استعد لحرف غير متوقع في الجولة القادمة!'];
+  let lastWheelEvent = '';
+  document.getElementById('ah-wheel-spin').onclick = () => {
+    lastWheelEvent = WHEEL_EVENTS[Math.floor(Math.random() * WHEEL_EVENTS.length)];
+    document.getElementById('ah-wheel-event').textContent = lastWheelEvent;
+    state.wheelLog.unshift(`${new Date().toLocaleTimeString('ar-EG',{hour:'2-digit',minute:'2-digit'})} — ${lastWheelEvent}`);
+    state.wheelLog = state.wheelLog.slice(0,8);
+    awardXp(10); saveState(); renderWheelLog();
+  };
+  document.getElementById('ah-wheel-share').onclick = async () => {
+    if (!lastWheelEvent) return alert('أدر العجلة أولاً');
+    const ok = await window.onlineManager?.broadcastEvent?.(lastWheelEvent);
+    alert(ok ? 'تم بث الحدث للغرفة' : 'انضم لغرفة أونلاين لبث الحدث للجميع');
+  };
+  function renderWheelLog() {
+    document.getElementById('ah-wheel-log').innerHTML = (state.wheelLog||[]).map(x => `<div class="ah-item">${x}</div>`).join('');
   }
-  function recordRoundOutcome(score, won){
-    if (scoredRound) return;
-    scoredRound = true;
-    const today = localDay();
-    if (state.lastDay !== today){ state.lastDay = today; state.dailyCount = 0; }
-    state.dailyCount += 1; state.rounds += 1;
-    if (score > state.bestScore) state.bestScore = score;
-    if (won){ state.wins += 1; state.streak += 1; } else { state.streak = 0; }
-    const gained = 15 + Math.min(35, Math.max(0, score)) + (won ? 20 : 0) + (state.dailyCount === 3 ? 25 : 0);
-    state.xp += gained;
-    window.dispatchEvent(new CustomEvent('atobis:round-ended', {detail:{score,won}}));
-    checkAchievements(); save(); renderProgress();
+
+  function openChest(paid) {
+    const today = new Date().toISOString().slice(0,10);
+    if (!paid) {
+      if (state.chestDay === today) return alert('لقد فتحت الصندوق اليومي المجاني اليوم');
+      state.chestDay = today;
+    } else if (!window.spendCoins?.(200)) {
+      return alert('تحتاج 200 عملة لفتح الصندوق المميز');
+    }
+    const bonusCoins = paid ? 50 : 20, bonusXp = paid ? 90 : 40;
+    const pool = TITLE_SHOP.filter(t => !state.ownedTitles.includes(t.id));
+    let prizeText = `+${bonusCoins} عملة 🪙 و +${bonusXp} XP`;
+    if (pool.length && (paid || Math.random() < 0.45)) {
+      const won = pool[Math.floor(Math.random() * pool.length)];
+      state.ownedTitles.push(won.id);
+      window.addPermanentTitles?.([won.name]);
+      prizeText += ` + لقب جديد: <b>${won.name}</b>`;
+    }
+    window.addCoinsToWallet?.(bonusCoins, 'صندوق الجوائز');
+    document.getElementById('ah-chest-result').innerHTML = `<div class="ah-item">🎁 ربحت: ${prizeText}</div>`;
+    awardXp(bonusXp); saveState();
   }
-  function observeScoreboard(){
-    const sb = $('scoreboard');
-    if (!sb) return;
-    new MutationObserver(() => {
-      const visible = sb.classList.contains('visible') || (sb.style.display && sb.style.display !== 'none');
-      if (!visible) return;
-      const bannerText = ($('winner-banner')?.textContent || '').trim();
-      const playerCard = [...document.querySelectorAll('.standing-card')].find(c => /أنت|👤/.test(c.textContent));
-      const ptsMatch = playerCard ? playerCard.textContent.match(/\+(\d+)|(\d+)\s*ن/) : null;
-      const pts = ptsMatch ? Number(ptsMatch[1] || ptsMatch[2]) : 0;
-      const won = /أنت|👤/.test(bannerText) && !/تعادل/.test(bannerText);
-      if (bannerText && (pts !== lastScoreSnapshot || !scoredRound)){
-        lastScoreSnapshot = pts;
-        recordRoundOutcome(pts, won);
+  document.getElementById('ah-chest-free').onclick = () => openChest(false);
+  document.getElementById('ah-chest-paid').onclick = () => openChest(true);
+
+  function renderPass() {
+    const pxp = state.passXp || 0, tier = Math.min(10, Math.floor(pxp / 100));
+    document.getElementById('ah-pass-info').textContent = `نقاط التذكرة: ${pxp} XP • المستوى ${tier}/10`;
+    document.getElementById('ah-pass-bar').style.width = `${Math.min(100, pxp % 100)}%`;
+    document.getElementById('ah-pass-tiers').innerHTML = Array.from({length:5}, (_,i) => {
+      const lv = (i+1)*2, req = lv*100, unlocked = pxp >= req, claimed = state.passClaimed.includes(lv);
+      return `<div class="ah-item"><span>المستوى ${lv} (${req} XP) — +25 🪙</span>${claimed?'<span>تم ✓</span>':`<button class="ah-btn primary" data-pass="${lv}" ${unlocked?'':'disabled'}>استلام</button>`}</div>`;
+    }).join('');
+    document.querySelectorAll('[data-pass]').forEach(b => b.onclick = () => {
+      const lv = Number(b.dataset.pass);
+      if (state.passClaimed.includes(lv)) return;
+      state.passClaimed.push(lv);
+      window.addCoinsToWallet?.(25, `تذكرة الموسم مستوى ${lv}`);
+      saveState(); renderPass();
+    });
+  }
+
+  document.getElementById('ah-bot-save').onclick = () => {
+    state.botPersona = document.getElementById('ah-bot-persona').value;
+    state.botMistakes = document.getElementById('ah-bot-mistakes').value;
+    saveState(); renderBots();
+  };
+  function renderBots() {
+    document.getElementById('ah-bot-persona').value = state.botPersona;
+    document.getElementById('ah-bot-mistakes').value = state.botMistakes;
+    document.getElementById('ah-bot-note').textContent = `الشخصية الحالية: ${state.botPersona} • معدل الأخطاء: ${state.botMistakes}`;
+  }
+
+  function renderSeasons() {
+    const s = currentSeason();
+    document.getElementById('ah-season-box').innerHTML = `<b>${s.name}</b><br>${s.bonus}`;
+    const b = document.getElementById('ah-season-claim');
+    b.disabled = !!state.seasonClaimed;
+    b.textContent = state.seasonClaimed ? 'تم استلام مكافأة الموسم ✓' : 'استلام مكافأة الموسم (+80 XP، +25 🪙)';
+  }
+  document.getElementById('ah-season-claim').onclick = () => {
+    if (state.seasonClaimed) return;
+    state.seasonClaimed = true;
+    window.addCoinsToWallet?.(25, 'مكافأة الموسم');
+    awardXp(80); saveState(); renderSeasons();
+  };
+
+  function renderLeague() {
+    const pts = state.league.points || 0;
+    const div = pts >= 300 ? '🥇 الدوري الماسي' : pts >= 150 ? '🥈 الدوري الذهبي' : '🥉 الدوري الفضي';
+    document.getElementById('ah-league-info').textContent = `الأسبوع ${state.league.week} — تصنيفك: ${div} (${pts} نقطة دوري)`;
+    const rows = [{name:'أنت',pts,me:true},{name:'نجم الحروف',pts:140},{name:'سريع البديهة',pts:95},{name:'بطل الكلمات',pts:60}].sort((a,b)=>b.pts-a.pts);
+    document.getElementById('ah-league-table').innerHTML = rows.map((r,i)=>`<div class="ah-item"><span>#${i+1} <b>${r.name}</b></span><b>${r.pts} ن</b></div>`).join('');
+  }
+  document.getElementById('ah-league-play').onclick = () => { state.league.points += 20; awardXp(15); saveState(); renderLeague(); };
+
+  document.getElementById('ah-spec-toggle').onclick = () => {
+    state.spectator = !state.spectator;
+    document.querySelectorAll('.grid input, .grid select, #finish-round').forEach(el => { el.disabled = state.spectator; });
+    saveState(); renderSpectate();
+  };
+  document.getElementById('ah-spec-send').onclick = async () => {
+    const msg = document.getElementById('ah-spec-cheer').value;
+    await window.onlineManager?.sendChat?.(`📣 تشجيع: ${msg}`).catch(()=>{});
+    alert('تم إرسال التشجيع');
+  };
+  function renderSpectate() {
+    document.getElementById('ah-spec-note').textContent = state.spectator ? '👀 وضع المشاهدة مفعّل (الإدخال معطّل)' : '🎮 وضع اللعب العادي مفعّل';
+  }
+
+  function applyCustomCats() {
+    document.querySelectorAll('.ah-extra-cat').forEach(e => e.remove());
+    const grid = document.querySelector('.grid'); if (!grid) return;
+    (state.customCats || []).forEach((name, idx) => {
+      const card = document.createElement('div');
+      card.className = 'entry ah-extra-cat';
+      card.innerHTML = `<label>${name}</label><div class="entryrow no-score-col"><input id="ah-ext-${idx}" placeholder="${name}"></div>`;
+      grid.appendChild(card);
+    });
+  }
+  function applyCardStyle() {
+    const st = state.cardStyle || 'default';
+    document.querySelectorAll('.entry').forEach(el => {
+      el.style.boxShadow = st==='neon' ? '0 0 14px #4db8ff55' : st==='royal' ? '0 0 14px #ffeaa744' : '';
+      el.style.borderColor = st==='neon' ? '#4db8ff88' : st==='royal' ? '#ffeaa788' : '';
+    });
+  }
+  function renderCustom() {
+    document.getElementById('ah-card-style').value = state.cardStyle || 'default';
+    document.getElementById('ah-custom-cats').innerHTML = (state.customCats||[]).map((c,i)=>`<div class="ah-item"><span>${c}</span><button class="ah-btn" data-del-cat="${i}">حذف</button></div>`).join('') || '<div class="ah-muted">لا توجد فئات إضافية</div>';
+    document.querySelectorAll('[data-del-cat]').forEach(b => b.onclick = () => { state.customCats.splice(Number(b.dataset.delCat),1); saveState(); applyCustomCats(); renderCustom(); });
+  }
+  document.getElementById('ah-custom-add').onclick = () => {
+    const v = document.getElementById('ah-custom-cat').value.trim(); if (!v) return;
+    state.customCats.push(v); document.getElementById('ah-custom-cat').value = '';
+    saveState(); applyCustomCats(); renderCustom();
+  };
+  document.getElementById('ah-card-apply').onclick = () => { state.cardStyle = document.getElementById('ah-card-style').value; saveState(); applyCardStyle(); };
+
+  function renderHelper() {
+    const sel = document.getElementById('ah-help-cat');
+    if (!sel.options.length) sel.innerHTML = CATS.map(c => `<option value="${c}">${CAT_AR[c]}</option>`).join('');
+    document.getElementById('ah-wordbook').innerHTML = (state.wordbook||[]).slice(0,12).map(w=>`<div class="ah-item"><span><b>${w.word}</b> <span class="ah-muted">(${w.cat} • ${w.letter})</span></span></div>`).join('') || '<div class="ah-muted">ستظهر هنا كلماتك الصحيحة تلقائياً</div>';
+  }
+  document.getElementById('ah-help-gen').onclick = () => {
+    const ch = currentLetter(), cat = document.getElementById('ah-help-cat').value, idx = CATS.indexOf(cat);
+    const pool = (window.atobisWords?.[ch]?.[idx]) || [];
+    const pick = pool[Math.floor(Math.random()*pool.length)] || `${ch}...`;
+    document.getElementById('ah-help-out').textContent = `💡 اقتراح (${CAT_AR[cat]} بحرف ${ch}): ${pick}`;
+  };
+
+  function renderChat(items) {
+    const log = document.getElementById('ah-chat-log'), st = document.getElementById('ah-chat-state');
+    const online = !!window.onlineManager?.isActive?.();
+    st.textContent = online ? `متصل بالغرفة ${window.onlineManager.getRoomCode()}` : 'اتصل بغرفة أونلاين لبدء المحادثة.';
+    if (!items) return;
+    log.innerHTML = items.map(m => `<div class="ah-chat-msg"><b>${m.senderName || 'لاعب'}:</b> ${m.text}</div>`).join('');
+    log.scrollTop = log.scrollHeight;
+  }
+  let unsubChat = null;
+  function bindChat() {
+    if (unsubChat) { unsubChat(); unsubChat = null; }
+    if (window.onlineManager?.isActive?.() && window.onlineManager.listenChat) {
+      unsubChat = window.onlineManager.listenChat(items => { state.chat = items; renderChat(items); });
+    } else renderChat(state.chat);
+  }
+  async function sendChatMsg() {
+    const inp = document.getElementById('ah-chat-input'), txt = inp.value.trim(); if (!txt) return;
+    try { await window.onlineManager.sendChat(txt); inp.value = ''; } catch (e) { alert(e.message || 'تعذر الإرسال'); }
+  }
+  document.getElementById('ah-chat-send').onclick = sendChatMsg;
+  document.getElementById('ah-chat-input').addEventListener('keydown', e => { if (e.key === 'Enter') sendChatMsg(); });
+
+  function onRoundComplete() {
+    const ch = currentLetter(); let validCount = 0;
+    CATS.forEach(c => {
+      const val = (document.getElementById(c)?.value || '').trim();
+      if (looksValidWord(val, ch)) {
+        validCount++;
+        if (!state.wordbook.some(x => x.word === val && x.cat === CAT_AR[c])) {
+          state.wordbook.unshift({ word: val, cat: CAT_AR[c], letter: ch });
+          state.wordbook = state.wordbook.slice(0, 40);
+        }
       }
-    }).observe(sb, {attributes:true, attributeFilter:['class','style']});
-    document.querySelectorAll('#new-round, #reset-series, #create-room-btn, #join-room-btn').forEach(btn => {
-      btn?.addEventListener('click', () => { scoredRound = false; });
     });
+    state.rounds += 1; state.streak += 1; state.validWords += validCount;
+    state.dailyDone += 1; state.missions.d1 += 1; state.missions.d2 += validCount; state.missions.w1 += 1;
+    awardXp(30 + validCount * 5); saveState();
   }
+  document.getElementById('finish-round')?.addEventListener('click', () => setTimeout(onRoundComplete, 60));
 
-  function renderProgress(){
-    const level = Math.floor(state.xp / 100) + 1, into = state.xp % 100;
-    if ($('ah-level')) $('ah-level').textContent = `المستوى ${level}`;
-    if ($('ah-xp')) $('ah-xp').textContent = `${state.xp} XP إجمالي`;
-    if ($('ah-xp-bar')) $('ah-xp-bar').style.width = `${into}%`;
-    if ($('ah-next-xp')) $('ah-next-xp').textContent = `${100 - into} XP للمستوى التالي`;
-    if ($('ah-stats')) $('ah-stats').innerHTML = [['الجولات',state.rounds],['الانتصارات',state.wins],['أعلى نقاط في جولة',state.bestScore],['أطول سلسلة فوز',state.streak]]
-      .map(([k,v]) => `<div class="ah-item"><span>${k}</span><b>${v}</b></div>`).join('');
-    const today = localDay(), dCount = state.lastDay === today ? state.dailyCount : 0, pct = Math.min(100, (dCount / 3) * 100);
-    if ($('ah-daily')) $('ah-daily').textContent = `أكمل 3 جولات اليوم (${Math.min(3, dCount)}/3)`;
-    if ($('ah-daily-bar')) $('ah-daily-bar').style.width = `${pct}%`;
-    if ($('ah-daily-reward')) $('ah-daily-reward').textContent = dCount >= 3 ? '✅ تم إكمال تحدي اليوم (+25 XP)' : 'المكافأة: +25 XP عند الإكمال';
-    if ($('ah-achievements')) $('ah-achievements').innerHTML = ACHIEVEMENTS.map(a => {
-      const done = state.achievements.includes(a.id);
-      return `<div class="ah-item"><span>${a.label}</span><span>${done ? '✅ مفتوح' : '🔒'}</span></div>`;
-    }).join('');
-    renderTitles();
+  function renderAll() {
+    renderProgress(); renderFriends(); renderTournament(); renderMissions(); renderWheelLog();
+    renderPass(); renderBots(); renderSeasons(); renderLeague(); renderSpectate(); renderCustom(); renderHelper(); bindChat();
   }
-  function renderTitles(){
-    const coins = getCoins();
-    if ($('ah-title-shop')) $('ah-title-shop').innerHTML = TITLES.map(t => {
-      const owned = t.cost === 0 || state.ownedTitles.includes(t.id), equipped = state.equippedTitle === t.label;
-      return `<div class="ah-item"><div><b>${t.label}</b><div class="ah-muted">${t.cost === 0 ? 'مجاني' : `${t.cost} عملة`}</div></div>${equipped ? '<span class="ah-chip">مجهز</span>' : owned ? `<button class="ah-btn" data-equip="${t.id}">تجهيز</button>` : `<button class="ah-btn primary" data-buy="${t.id}" ${coins<t.cost?'disabled':''}>شراء</button>`}</div>`;
-    }).join('');
-    $('ah-title-shop')?.querySelectorAll('[data-buy]').forEach(b => b.onclick = () => {
-      const t = TITLES.find(x => x.id === b.dataset.buy), c = getCoins();
-      if (!t || c < t.cost) return;
-      setCoins(c - t.cost); state.ownedTitles.push(t.id); state.equippedTitle = t.label; save(); renderTitles();
-    });
-    $('ah-title-shop')?.querySelectorAll('[data-equip]').forEach(b => b.onclick = () => {
-      const t = TITLES.find(x => x.id === b.dataset.equip);
-      if (!t) return; state.equippedTitle = t.label; save(); renderTitles();
-    });
-    const label = state.equippedTitle || 'لا يوجد لقب';
-    if ($('ah-equipped-title')) $('ah-equipped-title').textContent = `اللقب الحالي: ${label}`;
-    if ($('ah-profile-title')) $('ah-profile-title').textContent = label;
-  }
-
-  function renderFriends(){
-    if (!$('ah-friends-list')) return;
-    if (!state.friends.length){ $('ah-friends-list').innerHTML = '<div class="ah-muted">لا يوجد أصدقاء مضافون بعد.</div>'; return; }
-    $('ah-friends-list').innerHTML = state.friends.map((f, i) => `<div class="ah-item"><span>👤 ${f}</span><button class="ah-btn" data-rm="${i}">حذف</button></div>`).join('');
-    $('ah-friends-list').querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { state.friends.splice(Number(b.dataset.rm), 1); save(); renderFriends(); });
-  }
-  async function refreshFriendRequests(){
-    const idEl=$('ah-my-player-id'), inbox=$('ah-incoming-friends');
-    const pid=window.onlineManager?.getMyPlayerId?.(); if(idEl)idEl.textContent=pid||'غير متاح — اتصل بغرفة أونلاين';
-    if(!inbox)return;
-    try{const requests=await window.onlineManager.getIncomingFriendRequests();const entries=Object.entries(requests||{});
-      inbox.innerHTML=entries.length?entries.map(([id,r])=>`<div class="ah-item"><span>👤 ${String(r.fromName||'لاعب').replace(/[<>]/g,'')} <small>${id}</small></span><button class="ah-btn primary" data-accept-friend="${id}">قبول</button></div>`).join(''):'لا توجد طلبات واردة.';
-      inbox.querySelectorAll('[data-accept-friend]').forEach(b=>b.onclick=async()=>{try{const id=b.dataset.acceptFriend;await window.onlineManager.acceptFriendRequest(id,requests[id]?.fromName);b.textContent='تمت الإضافة';b.disabled=true;}catch(e){$('ah-friend-note').textContent=e.message;}});
-    }catch(e){inbox.textContent=e.message;}
-  }
-  $('ah-send-friend')?.addEventListener('click',async()=>{const id=($('ah-friend-player-id')?.value||'').trim();try{await window.onlineManager.sendFriendRequest(id);$('ah-friend-note').textContent='تم إرسال طلب الصداقة.';$('ah-friend-player-id').value='';}catch(e){$('ah-friend-note').textContent=e.message||'تعذر إرسال الطلب.';}});
-  $('ah-invite')?.addEventListener('click', async () => {
-    const code = ($('active-room-code')?.textContent || '').trim();
-    if (!code || code === '----'){ if ($('ah-invite-note')) $('ah-invite-note').textContent = 'أنشئ غرفة أو انضم لغرفة أولاً للحصول على كود الدعوة.'; return; }
-    const msg = `انضم معي في أتوبيس كومبليت! كود الغرفة: ${code}`;
-    try { await navigator.clipboard?.writeText(msg); } catch(e) {}
-    if ($('ah-invite-note')) $('ah-invite-note').textContent = `تم نسخ الدعوة لكود الغرفة ${code}.`;
-  });
-  $('ah-create-tournament')?.addEventListener('click', () => {
-    const raw = ($('ah-tournament-names')?.value || '').trim();
-    const list = raw ? raw.split(',').map(s => s.trim()).filter(Boolean) : ['اللاعب 1','اللاعب 2','اللاعب 3','اللاعب 4'];
-    const pairs = [];
-    for (let i = 0; i < list.length; i += 2) pairs.push(list[i+1] ? `${list[i]} ضد ${list[i+1]}` : `${list[i]} (تأهل مباشر)`);
-    if ($('ah-bracket')) $('ah-bracket').innerHTML = pairs.map((p, idx) => `<div class="ah-item"><span>مواجهة ${idx+1}</span><b>${p}</b></div>`).join('');
-  });
-
-  function renderEvents(){ if ($('ah-event-log')) $('ah-event-log').innerHTML = state.eventLog.slice(0, 8).map(e => `<div class="ah-item">${e}</div>`).join(''); }
-  $('ah-spin')?.addEventListener('click', async () => {
-    const ev = EVENTS[Math.floor(Math.random() * EVENTS.length)];
-    if ($('ah-event-result')) $('ah-event-result').textContent = ev;
-    state.eventLog.unshift(ev); save(); renderEvents();
-    try { await window.onlineManager?.broadcastEvent?.(ev); } catch(e) {}
-  });
-
-  document.querySelectorAll('[data-ah-theme]').forEach(b => b.onclick = () => applyTheme(b.dataset.ahTheme));
-  function fillHelperCategories(){
-    const sel = $('ah-helper-category');
-    if (!sel || sel.options.length) return;
-    const labels = window.atobisCatLabels || {boy:'ولد',girl:'بنت',object:'جماد',animal:'حيوان',plant:'نبات',food:'أكلة',country:'بلد'};
-    Object.entries(labels).forEach(([k, v]) => { const o = document.createElement('option'); o.value = k; o.textContent = v; sel.appendChild(o); });
-  }
-  function refreshHelper(){
-    fillHelperCategories();
-    const ch = ($('letter')?.textContent || 'ا').trim();
-    if ($('ah-current-letter')) $('ah-current-letter').textContent = ch;
-  }
-  $('ah-suggest')?.addEventListener('click', () => {
-    const ch = ($('letter')?.textContent || 'ا').trim(), cat = $('ah-helper-category')?.value || 'boy';
-    const idx = (window.atobisIds || ['boy','girl','object','animal','plant','food','country']).indexOf(cat);
-    const pool = (window.atobisWords && window.atobisWords[ch] && window.atobisWords[ch][idx]) || [];
-    const word = pool.length ? pool[Math.floor(Math.random() * pool.length)] : null;
-    if ($('ah-suggestion')) $('ah-suggestion').textContent = word || 'لا توجد كلمة محفوظة لهذه الفئة والحرف.';
-    if ($('ah-suggestion-note')) $('ah-suggestion-note').textContent = word ? `حرف "${ch}" — تلميح تدريبي فقط.` : '';
-  });
-
-  let stopChat = null;
-  function appendChatMsg(m){
-    const log = $('ah-chat-log'); if (!log) return;
-    const d = document.createElement('div'); d.className = 'ah-chat-msg';
-    const b = document.createElement('b'); b.textContent = `${m.senderName || 'لاعب'}: `;
-    d.append(b, String(m.text || '')); log.appendChild(d); log.scrollTop = log.scrollHeight;
-  }
-  function bindChat(){
-    if (stopChat){ stopChat(); stopChat = null; }
-    const active = Boolean(window.onlineManager && typeof window.onlineManager.getRoomCode === 'function' && window.onlineManager.getRoomCode());
-    if ($('ah-chat-state')) $('ah-chat-state').textContent = active ? `متصل بالغرفة ${window.onlineManager.getRoomCode()}` : 'اتصل بغرفة أونلاين لبدء المحادثة.';
-    if ($('ah-chat-input')) $('ah-chat-input').disabled = !active;
-    if ($('ah-chat-send')) $('ah-chat-send').disabled = !active;
-    if (active && typeof window.onlineManager.listenChat === 'function'){
-      if ($('ah-chat-log')) $('ah-chat-log').innerHTML = '';
-      stopChat = window.onlineManager.listenChat(msgs => {
-        if (!$('ah-chat-log')) return; $('ah-chat-log').innerHTML = ''; msgs.forEach(appendChatMsg);
-      });
-    }
-  }
-  async function sendChat(){
-    const inp = $('ah-chat-input'), txt = (inp?.value || '').trim();
-    if (!txt || !window.onlineManager?.sendChat) return;
-    try { await window.onlineManager.sendChat(txt); inp.value = ''; } catch(e) { if ($('ah-chat-state')) $('ah-chat-state').textContent = e.message || 'تعذر الإرسال'; }
-  }
-  $('ah-chat-send')?.addEventListener('click', sendChat);
-  $('ah-chat-input')?.addEventListener('keydown', e => { if (e.key === 'Enter') sendChat(); });
-  document.querySelectorAll('#create-room-btn, #join-room-btn, #leave-room-btn').forEach(b => b?.addEventListener('click', () => setTimeout(bindChat, 600)));
-
-  document.querySelectorAll('.ah-tab').forEach(tab => tab.onclick = () => {
-    document.querySelectorAll('.ah-tab').forEach(x => x.classList.toggle('active', x === tab));
-    ['progress','missions','friends','tournament','wheel','eventlog','chest','pass','bots','seasons','league','spectate','custom','helper'].forEach(p => $('ah-' + p)?.classList.toggle('ah-hidden', p !== tab.dataset.ahTab));
-    if (tab.dataset.ahTab === 'friends') refreshFriendRequests();
-    if (tab.dataset.ahTab === 'helper') refreshHelper();
-  });
-  const openHub = () => { renderProgress(); renderFriends(); renderEvents(); refreshHelper(); bindChat(); hub.classList.add('open'); };
-  $('atobis-hub-launcher')?.addEventListener('click', openHub);
-  $('ah-close')?.addEventListener('click', () => hub.classList.remove('open'));
-  hub.addEventListener('click', e => { if (e.target === hub) hub.classList.remove('open'); });
-  window.addEventListener('keydown', e => { if (e.key === 'Escape' && hub.classList.contains('open')) hub.classList.remove('open'); });
-
-  applyTheme(state.theme); observeScoreboard(); renderProgress(); bindChat();
+  applyCustomCats(); applyCardStyle(); setInterval(bindChat, 2500);
 })();
 </script>
 
 <script>
-(function initExtraProgression(){
- const $=id=>document.getElementById(id); const key='atobis_extra_progress_v1';
- const day=()=>new Date().toISOString().slice(0,10); const week=()=>{const d=new Date();const jan=new Date(d.getFullYear(),0,1);return `${d.getFullYear()}-${Math.ceil((((d-jan)/86400000)+jan.getDay()+1)/7)}`};
- let data;try{data=JSON.parse(localStorage.getItem(key)||'{}')}catch(e){data={}}
- const defaults={xp:0,rounds:0,dailyKey:'',weeklyKey:'',dailyDone:0,weeklyDone:0,chestDay:'',coins:0,claimed:[],difficulty:'normal',seasonStart:Date.now(),leaguePoints:0}; data={...defaults,...data};
- const save=()=>localStorage.setItem(key,JSON.stringify(data));
- const daily=[['play1','العب جولة واحدة',1,20],['play3','العب 3 جولات',3,50],['earnxp','اجمع 100 XP',100,40]];
- const weekly=[['week5','العب 5 جولات',5,100],['week10','العب 10 جولات',10,180]];
- const rewards=[['🎁','100 عملة'],['🏷️','لقب موسمي'],['🖼️','إطار مميز'],['✨','تأثير دخول'],['👑','لقب أسطوري']];
- function normalize(){if(data.dailyKey!==day()){data.dailyKey=day();data.dailyDone=0;data.dailyClaimed=[];}if(data.weeklyKey!==week()){data.weeklyKey=week();data.weeklyDone=0;data.weeklyClaimed=[];}if(Date.now()-data.seasonStart>=30*86400000){data.seasonStart=Date.now();data.xp=0;data.claimed=[];}}
- function row(m,weeklyMode){const done=weeklyMode?data.weeklyDone:data.dailyDone;const claimed=weeklyMode?(data.weeklyClaimed||[]):(data.dailyClaimed||[]);const complete=done>=m[2];return `<div class="ah-item"><span>${m[1]} (${Math.min(done,m[2])}/${m[2]})</span><button class="ah-btn" data-mission="${m[0]}" data-week="${weeklyMode}" ${!complete||claimed.includes(m[0])?'disabled':''}>${claimed.includes(m[0])?'تم الاستلام':`استلام ${m[3]} XP`}</button></div>`}
- function render(){normalize();if($('ah-daily-missions'))$('ah-daily-missions').innerHTML=daily.map(m=>row(m,false)).join('');if($('ah-weekly-missions'))$('ah-weekly-missions').innerHTML=weekly.map(m=>row(m,true)).join('');if($('ah-season-label'))$('ah-season-label').textContent=`الموسم ${new Date(data.seasonStart).toLocaleDateString('ar-EG')} — مدته 30 يوماً`;const level=Math.floor(data.xp/150)+1,prog=data.xp%150;if($('ah-pass-level'))$('ah-pass-level').textContent=`المستوى ${level} • ${data.xp} XP`;if($('ah-pass-progress'))$('ah-pass-progress').firstElementChild.style.width=`${prog/1.5}%`;if($('ah-pass-rewards'))$('ah-pass-rewards').innerHTML=rewards.map((r,i)=>`<div class="ah-item"><span>المستوى ${(i+1)*2}: ${r[0]} ${r[1]}</span><button class="ah-btn" data-pass="${i}" ${level<(i+1)*2||data.claimed.includes(i)?'disabled':''}>${data.claimed.includes(i)?'تم الاستلام':'استلام'}</button></div>`).join('');if($('ah-chest-status'))$('ah-chest-status').textContent=data.chestDay===day()?'تم فتح صندوق اليوم. ارجع بكرة!':'صندوقك اليومي جاهز.';if($('ah-bot-difficulty'))$('ah-bot-difficulty').value=data.difficulty;if($('ah-league-board'))$('ah-league-board').innerHTML=`<div class="ah-item"><span>أنت — نقاط الدوري المحلي</span><b>${data.leaguePoints}</b></div>`;if($('ah-season-events'))$('ah-season-events').innerHTML=['🎉 أسبوع التحديات اليومية','⚡ تحدي السرعة','🏆 أسبوع جمع النقاط'].map(x=>`<div class="ah-item">${x}</div>`).join('');save();}
- document.addEventListener('click',e=>{const b=e.target.closest('[data-mission]');if(b){const weeklyMode=b.dataset.week==='true',id=b.dataset.mission,m=[...daily,...weekly].find(x=>x[0]===id);const arr=weeklyMode?(data.weeklyClaimed||[]):(data.dailyClaimed||[]);if(!arr.includes(id)){arr.push(id);if(weeklyMode)data.weeklyClaimed=arr;else data.dailyClaimed=arr;data.xp+=m[3];render();}}const pass=e.target.closest('[data-pass]');if(pass){const i=Number(pass.dataset.pass);if(!data.claimed.includes(i)){data.claimed.push(i);data.coins+=(i+1)*25;render();}}});
- $('ah-open-chest')?.addEventListener('click',()=>{normalize();if(data.chestDay===day())return;data.chestDay=day();const prize=25+Math.floor(Math.random()*76);data.coins+=prize;data.xp+=25;if($('ah-chest-status'))$('ah-chest-status').textContent=`🎉 حصلت على ${prize} عملة و25 XP!`;render();});
- $('ah-bot-difficulty')?.addEventListener('change',e=>{data.difficulty=e.target.value;save();if($('ah-bot-note'))$('ah-bot-note').textContent='تم حفظ مستوى الصعوبة. تأثيره يعتمد على دعم كود البوت لهذا الإعداد.';});
- window.addEventListener('atobis:round-ended',()=>{normalize();data.rounds++;data.dailyDone++;data.weeklyDone++;data.xp+=20;data.leaguePoints+=10;render();});render();
-})();
-</script>
-
-<script>
-(function initOwnerPanel() {
+(function initOwnerControlPanel() {
   const OWNER_PASS = 'mohamedalirashad12345678910qwertyuiopasdfghjklzxcvbnmmnbvcxzlkjhgfdsapoiuytrewq10987654321';
-  const accessBtn = document.getElementById('owner-access-btn');
+
+  const ownerBtn = document.getElementById('owner-access-btn');
   const backdrop = document.getElementById('owner-modal-backdrop');
   const closeBtn = document.getElementById('owner-modal-close');
   const authView = document.getElementById('owner-auth-view');
   const unlockedView = document.getElementById('owner-unlocked-view');
   const passInput = document.getElementById('owner-password-input');
   const authError = document.getElementById('owner-auth-error');
-  const loginSubmit = document.getElementById('owner-login-submit');
-  const targetSelect = document.getElementById('owner-target-player-select');
+  const loginBtn = document.getElementById('owner-login-submit');
+  const targetPlayerSelect = document.getElementById('owner-target-player-select');
   const targetRoomInfo = document.getElementById('owner-target-room-info');
   const giveCoinsBtn = document.getElementById('owner-give-coins-btn');
   const autofillBtn = document.getElementById('owner-autofill-words-btn');
 
-  let ownerUnlocked = false;
+  let isOwnerAuthenticated = false;
 
-  function refreshRoomPlayersSelect() {
-    if (!targetSelect || !targetRoomInfo) return;
-    targetSelect.innerHTML = '';
+  function refreshOwnerRoomPlayers() {
+    if (!targetPlayerSelect) return;
+    const prevVal = targetPlayerSelect.value;
+    targetPlayerSelect.innerHTML = '';
 
-    const isOnlineRoom = Boolean(window.onlineManager && typeof window.onlineManager.getRoomCode === 'function' && window.onlineManager.getRoomCode());
-    const playersMap = window._latestRoomPlayers || {};
-    const entries = Object.entries(playersMap);
+    const isOnlineRoom = Boolean(window.onlineManager?.isActive?.());
+    const roomPlayers = window._latestRoomPlayers || {};
+    const myPid = window.onlineManager?.getMyPlayerId?.() || 'me';
 
-    if (isOnlineRoom && entries.length > 0) {
-      const myId = window.onlineManager.getMyPlayerId?.();
-      entries.forEach(([pid, p]) => {
-        const opt = document.createElement('option');
-        opt.value = pid;
-        const suffix = pid === myId ? ' (أنت)' : '';
-        opt.textContent = `👤 ${p.name || 'لاعب'}${suffix}`;
-        targetSelect.appendChild(opt);
-      });
-      if (myId && playersMap[myId]) {
-        targetSelect.value = myId;
+    if (isOnlineRoom && Object.keys(roomPlayers).length > 0) {
+      if (targetRoomInfo) {
+        targetRoomInfo.textContent = `الغرفة الحالية: ${window.onlineManager.getRoomCode()} (${Object.keys(roomPlayers).length} لاعب متصل)`;
       }
-      targetRoomInfo.textContent = `غرفة أونلاين نشطة (${entries.length} لاعب متصل) — يمكنك ملء خانات أي لاعب في الغرفة.`;
-      return;
+      Object.entries(roomPlayers).forEach(([pid, p]) => {
+        const opt = document.createElement('option');
+        opt.value = `online:${pid}`;
+        opt.textContent = pid === myPid ? `👤 ${p.name || 'أنت'} (أنت)` : `🎮 ${p.name || 'لاعب'}`;
+        targetPlayerSelect.appendChild(opt);
+      });
+    } else {
+      if (targetRoomInfo) {
+        targetRoomInfo.textContent = 'الوضع الحالي: خاناتك المباشرة / اللعب الفردي';
+      }
+      const selfOpt = document.createElement('option');
+      selfOpt.value = 'local:me';
+      selfOpt.textContent = '👤 أنت (خاناتك الحالية)';
+      targetPlayerSelect.appendChild(selfOpt);
     }
 
-    const optSolo = document.createElement('option');
-    optSolo.value = '__local_player__';
-    optSolo.textContent = '👤 أنت (اللاعب الحالي)';
-    targetSelect.appendChild(optSolo);
-    targetRoomInfo.textContent = 'أنت في الوضع الفردي أو خارج غرفة أونلاين — سيتم ملء خاناتك الحالية.';
+    if (prevVal && Array.from(targetPlayerSelect.options).some(o => o.value === prevVal)) {
+      targetPlayerSelect.value = prevVal;
+    }
   }
-  window.refreshOwnerRoomPlayers = refreshRoomPlayersSelect;
+  window.refreshOwnerRoomPlayers = refreshOwnerRoomPlayers;
 
   function openOwnerModal() {
     if (!backdrop) return;
     backdrop.classList.add('open');
-    if (ownerUnlocked) {
+    if (authError) authError.textContent = '';
+
+    if (isOwnerAuthenticated) {
       authView.style.display = 'none';
       unlockedView.style.display = 'block';
-      refreshRoomPlayersSelect();
+      refreshOwnerRoomPlayers();
     } else {
       authView.style.display = 'block';
       unlockedView.style.display = 'none';
-      authError.textContent = '';
       if (passInput) {
         passInput.value = '';
         setTimeout(() => passInput.focus(), 60);
@@ -5109,120 +5395,97 @@ switchPlayMode('lan');
     backdrop?.classList.remove('open');
   }
 
-  function attemptOwnerLogin() {
-    const entered = (passInput?.value || '').trim();
-    if (entered === OWNER_PASS) {
-      ownerUnlocked = true;
-      authError.textContent = '';
+  function verifyOwnerPassword() {
+    const typed = (passInput?.value || '').trim();
+    if (typed === OWNER_PASS) {
+      isOwnerAuthenticated = true;
+      if (authError) authError.textContent = '';
       authView.style.display = 'none';
       unlockedView.style.display = 'block';
-      refreshRoomPlayersSelect();
+      refreshOwnerRoomPlayers();
       window.playSoundEffect?.('win');
     } else {
-      authError.textContent = '❌ الباسورد غير صحيح! حاول مرة أخرى.';
-      window.playSoundEffect?.('clear_ash');
+      if (authError) authError.textContent = '❌ الباسورد غير صحيح! حاول مرة أخرى.';
+      window.playSoundEffect?.('tick');
     }
   }
 
-  function pickValidWordForCategory(targetLetter, catIdx, usedNorms) {
-    const cleanLetter = (targetLetter || 'ا').trim();
-    const dictPool = (window.atobisWords && window.atobisWords[cleanLetter] && window.atobisWords[cleanLetter][catIdx]) || [];
-
-    for (const candidate of dictPool) {
-      const check = window.isValidCategoryAnswer?.(candidate, cleanLetter, catIdx, false);
-      const norm = window.normalizeArabic?.(candidate) || candidate;
-      if (check?.valid && !usedNorms.has(norm)) {
-        usedNorms.add(norm);
-        return candidate;
-      }
-    }
-
-    if (dictPool.length > 0) {
-      return dictPool[0];
-    }
-
-    const fallbackByCat = {
-      0: `${cleanLetter}حمد`,
-      1: `${cleanLetter}ميرة`,
-      2: `${cleanLetter}تاب`,
-      3: `${cleanLetter}سد`,
-      4: `${cleanLetter}ناناس`,
-      5: `${cleanLetter}رز`,
-      6: `${cleanLetter}مارات`
-    };
-    return fallbackByCat[catIdx] || `${cleanLetter}لمة`;
+  function getValidWordsForCategory(targetLetter, catIdx) {
+    const row = window.atobisWords?.[targetLetter] || [];
+    const list = Array.isArray(row[catIdx]) ? row[catIdx].filter(Boolean) : [];
+    return list;
   }
 
-  async function autofillSelectedTargetWords() {
+  async function autofillSelectedTargetPlayer() {
     const currLetter = (document.getElementById('letter')?.textContent || 'ا').trim();
     const cats = window.atobisIds || ['boy', 'girl', 'object', 'animal', 'plant', 'food', 'country'];
-    const selectedTarget = targetSelect?.value || '__local_player__';
-    const isOnlineRoom = Boolean(window.onlineManager && typeof window.onlineManager.getRoomCode === 'function' && window.onlineManager.getRoomCode());
-    const myId = window.onlineManager?.getMyPlayerId?.();
+    const selectedTarget = targetPlayerSelect?.value || 'local:me';
+    const [mode, targetId] = selectedTarget.split(':');
+    const myPid = window.onlineManager?.getMyPlayerId?.() || 'me';
 
-    const generatedAnswers = {};
+    const generatedMap = {};
     cats.forEach((cat, idx) => {
-      const existingVal = selectedTarget === '__local_player__' || selectedTarget === myId
-        ? (document.getElementById(cat)?.value || '').trim()
-        : ((window._latestRoomPlayers?.[selectedTarget]?.answers?.[cat]) || '').trim();
-      const usedNorms = new Set();
-      if (existingVal && window.isValidCategoryAnswer?.(existingVal, currLetter, idx, false)?.valid) {
-        generatedAnswers[cat] = existingVal;
-        usedNorms.add(window.normalizeArabic?.(existingVal) || existingVal);
+      const pool = getValidWordsForCategory(currLetter, idx);
+      let chosen = '';
+      if (pool.length > 0) {
+        chosen = pool[Math.floor(Math.random() * pool.length)];
+      } else if (idx === 6 && currLetter === 'م') {
+        chosen = 'مصر';
       } else {
-        generatedAnswers[cat] = pickValidWordForCategory(currLetter, idx, usedNorms);
+        chosen = currLetter + 'ا';
       }
+      generatedMap[cat] = chosen;
     });
 
-    if (isOnlineRoom && selectedTarget && selectedTarget !== '__local_player__' && window.onlineManager?.fillRoomPlayerAnswers) {
-      await window.onlineManager.fillRoomPlayerAnswers(selectedTarget, generatedAnswers, 'OWNNER');
-      const targetName = window._latestRoomPlayers?.[selectedTarget]?.name || 'اللاعب المختار';
-      if (selectedTarget === myId) {
-        cats.forEach(cat => {
-          const el = document.getElementById(cat);
-          if (el && !el.disabled) {
-            el.value = generatedAnswers[cat];
-          }
-        });
+    if (mode === 'online' && targetId && targetId !== myPid) {
+      const ok = await window.onlineManager?.fillRoomPlayerAnswers?.(targetId, generatedMap, 'OWNNER');
+      if (ok) {
+        const targetName = window._latestRoomPlayers?.[targetId]?.name || 'اللاعب المختار';
+        window.playSoundEffect?.('hint');
+        window.setLiveEventText?.(`👑 تم إكمال جميع خانات (${targetName}) تلقائياً لحرف "${currLetter}"!`);
+        closeOwnerModal();
+      } else {
+        alert('تعذر ملء خانات اللاعب المختار في الغرفة الآن.');
       }
-      window.setLiveEventText?.(`👑 OWNNER أكمل كلمات اللاعب (${targetName}) لحرف "${currLetter}"!`);
-      window.playSoundEffect?.('hint');
-      closeOwnerModal();
       return;
     }
 
     cats.forEach(cat => {
-      const el = document.getElementById(cat);
-      if (el && !el.disabled) {
-        el.value = generatedAnswers[cat];
+      const inp = document.getElementById(cat);
+      if (inp) {
+        inp.disabled = false;
+        inp.value = generatedMap[cat] || '';
       }
     });
-    if (isOnlineRoom && window.syncMyLiveAnswersNow) {
-      await window.syncMyLiveAnswersNow(true);
+
+    if (window.onlineManager?.isActive?.()) {
+      window.setPlayerTypingState?.(false);
+      window.syncMyLiveAnswersNow?.(true);
     }
 
-    window.setLiveEventText?.(`👑 OWNNER أكمل جميع الخانات لحرف "${currLetter}"!`);
     window.playSoundEffect?.('hint');
+    window.setLiveEventText?.(`👑 تم إكمال جميع خاناتك تلقائياً بكلمات صحيحة لحرف "${currLetter}"!`);
     closeOwnerModal();
   }
 
-  accessBtn?.addEventListener('click', openOwnerModal);
+  ownerBtn?.addEventListener('click', openOwnerModal);
   closeBtn?.addEventListener('click', closeOwnerModal);
   backdrop?.addEventListener('click', (e) => {
     if (e.target === backdrop) closeOwnerModal();
   });
-  loginSubmit?.addEventListener('click', attemptOwnerLogin);
+
+  loginBtn?.addEventListener('click', verifyOwnerPassword);
   passInput?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') attemptOwnerLogin();
+    if (e.key === 'Enter') verifyOwnerPassword();
   });
 
   giveCoinsBtn?.addEventListener('click', () => {
-    window.setCoinsBalance?.(9999999, 'OWNNER منحك 9999999 فلوس');
+    window.setCoinsBalance?.(9999999, 'منح OWNNER رصيد 9999999 فلوس');
     window.playSoundEffect?.('win');
     closeOwnerModal();
   });
 
-  autofillBtn?.addEventListener('click', autofillSelectedTargetWords);
+  autofillBtn?.addEventListener('click', autofillSelectedTargetPlayer);
 })();
 </script>
 
