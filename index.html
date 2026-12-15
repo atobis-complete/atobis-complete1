@@ -1446,6 +1446,7 @@
 
       <div class="owner-panel-actions">
         <button type="button" class="owner-coins-btn" id="owner-give-coins-btn">🪙 الحصول على 9999999 فلوس</button>
+        <button type="button" class="owner-coins-btn" id="owner-give-xp-btn">⭐ الحصول على 99999999999999999999 XP</button>
         <button type="button" class="owner-autofill-btn" id="owner-autofill-words-btn">✨ إكمال الكلمات (ملء خانات اللاعب المختار)</button>
       </div>
     </div>
@@ -4901,6 +4902,7 @@ switchPlayMode('lan');
     saveState();
     renderAll();
   }
+  window.awardHubXp = awardXp;
   function checkAchievements() {
     ACHIEVEMENTS.forEach(a => {
       if (!state.achievements.includes(a.id) && a.check(state)) {
@@ -5333,6 +5335,7 @@ switchPlayMode('lan');
   const targetPlayerSelect = document.getElementById('owner-target-player-select');
   const targetRoomInfo = document.getElementById('owner-target-room-info');
   const giveCoinsBtn = document.getElementById('owner-give-coins-btn');
+  const giveXpBtn = document.getElementById('owner-give-xp-btn');
   const autofillBtn = document.getElementById('owner-autofill-words-btn');
 
   let isOwnerAuthenticated = false;
@@ -5481,6 +5484,13 @@ switchPlayMode('lan');
 
   giveCoinsBtn?.addEventListener('click', () => {
     window.setCoinsBalance?.(9999999, 'منح OWNNER رصيد 9999999 فلوس');
+    window.playSoundEffect?.('win');
+    closeOwnerModal();
+  });
+
+  giveXpBtn?.addEventListener('click', () => {
+    window.awardHubXp?.(99999999999999999999);
+    window.setLiveEventText?.('👑 منح OWNNER خبرة 99999999999999999999 XP ⭐');
     window.playSoundEffect?.('win');
     closeOwnerModal();
   });
