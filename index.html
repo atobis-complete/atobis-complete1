@@ -1427,20 +1427,17 @@
   .owner-panel-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
   .owner-panel-actions button{min-width:0;font-size:13px;padding:10px}
   .owner-command-box{background:linear-gradient(135deg,#101a32,#172545);border:1px solid #8b7cff66;border-radius:15px;padding:13px;margin-top:12px}
-  .owner-command-title{font-weight:900;color:#ffeaa7;font-size:15px;margin-bottom:8px}
-  .owner-command-line{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
-  .owner-command-line input{margin:0!important;text-align:left!important;direction:ltr!important;font-family:Consolas,monospace}
-  .owner-command-line button{white-space:nowrap;padding:10px 14px;font-size:13px}
-  .owner-command-output{min-height:24px;margin-top:9px;font-size:12px;color:#55efc4;line-height:1.6}
-  .owner-command-help{margin-top:10px;background:#0d1427;border:1px solid #ffffff18;border-radius:11px;padding:9px 11px}
-  .owner-command-help summary{cursor:pointer;color:#81ecec;font-size:13px;font-weight:bold}
-  .owner-command-help-content{display:grid;gap:7px;margin-top:9px}
-  .owner-command-help-content div{font-size:11px;color:#cbd5e1;line-height:1.7}
-  .owner-command-help code{color:#ffeaa7;direction:ltr;unicode-bidi:embed}
+  .owner-command-title{font-weight:900;color:#ffeaa7;font-size:15px;margin-bottom:6px}
+  .owner-command-note{font-size:11px;color:#aeb8d2;line-height:1.7;margin-bottom:8px}
+  .owner-command-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+  .owner-action-btn{min-width:0;padding:10px 8px;font-size:12px;line-height:1.45;background:linear-gradient(135deg,#263b68,#34415f);border:1px solid #8b7cff44;border-radius:10px;text-align:center;overflow-wrap:anywhere}
+  .owner-action-btn:hover:not(:disabled){background:linear-gradient(135deg,#6c5ce7,#0984e3);border-color:#ffeaa7}
+  .owner-action-btn:disabled{opacity:.5;cursor:wait}
+  .owner-command-output{min-height:24px;margin-top:10px;padding:8px 10px;background:#0d1427;border-radius:9px;font-size:12px;color:#55efc4;line-height:1.7}
   .owner-section-title{font-size:13px;color:#74b9ff;font-weight:900;margin:14px 0 7px}
   .owner-mini-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
   .owner-mini-grid .owner-target-box{margin:0}
-  @media(max-width:520px){.owner-panel-actions,.owner-mini-grid{grid-template-columns:1fr}.owner-command-line{grid-template-columns:1fr}.owner-modal-box{padding:13px}}
+  @media(max-width:520px){.owner-panel-actions,.owner-mini-grid{grid-template-columns:1fr}.owner-command-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.owner-action-btn{font-size:11px;padding:10px 5px}.owner-modal-box{padding:13px}}
 
 </style>
 <body>
@@ -1500,21 +1497,53 @@
 
 
       <div class="owner-command-box">
-        <div class="owner-command-title">⌨️ مركز أوامر المالك</div>
-        <div class="owner-command-line">
-          <input id="owner-command-input" type="text" autocomplete="off" spellcheck="false" placeholder="/setcoins 5000">
-          <button type="button" class="help" id="owner-command-run">▶ تنفيذ الأمر</button>
+        <div class="owner-command-title">👑 أوامر المالك — اضغط على الزر لتنفيذ الأمر</div>
+        <div class="owner-command-note">الأوامر تستهدف اللاعب المحدد في أعلى اللوحة. الأوامر التي تحتاج قيمة ستطلب منك إدخالها بعد الضغط.</div>
+        <div class="owner-section-title">👤 اللاعب والتقدم</div>
+        <div class="owner-command-grid">
+          <button type="button" class="owner-action-btn" data-owner-command="/setcoins" data-owner-prompt="amount">🪙 ضبط العملات</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/removecoins" data-owner-prompt="amount">➖ خصم عملات</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/setxp" data-owner-prompt="amount">⭐ ضبط الخبرة XP</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/setlevel" data-owner-prompt="amount">🏅 ضبط المستوى</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/maxlevel">🚀 أقصى مستوى</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/givepower" data-owner-prompt="text" data-owner-label="اكتب معرّف القدرة">⚡ منح قدرة</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/removepower" data-owner-prompt="text" data-owner-label="اكتب معرّف القدرة">🗑️ إزالة قدرة</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/giveallpowers">🎁 منح كل القدرات</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/settitle" data-owner-prompt="text" data-owner-label="اكتب اللقب">👑 تعيين لقب</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/removetitle" data-owner-prompt="text" data-owner-label="اكتب اللقب المراد إزالته">❌ إزالة لقب</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/unlockall">🔓 فتح كل الإنجازات والألقاب</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/resetplayer">♻️ تصفير اللاعب</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/maxstats">📊 تعظيم الإحصائيات</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/setwins" data-owner-prompt="amount">🏆 ضبط الانتصارات</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/setlosses" data-owner-prompt="amount">📉 ضبط الخسائر</button>
         </div>
-        <div id="owner-command-output" class="owner-command-output" aria-live="polite">اكتب /help لعرض كل الأوامر.</div>
-        <details class="owner-command-help">
-          <summary>📚 قائمة الأوامر المتاحة (اضغط للعرض)</summary>
-          <div class="owner-command-help-content">
-            <div><b>👤 اللاعب والتقدم:</b> <code>/setcoins</code>، <code>/removecoins</code>، <code>/setxp</code>، <code>/setlevel</code>، <code>/maxlevel</code>، <code>/givepower</code>، <code>/removepower</code>، <code>/giveallpowers</code>، <code>/settitle</code>، <code>/removetitle</code>، <code>/unlockall</code>، <code>/resetplayer</code>، <code>/maxstats</code>، <code>/setwins</code>، <code>/setlosses</code>.</div>
-            <div><b>🎮 الجولة:</b> <code>/setletter</code>، <code>/skipround</code>، <code>/addtime</code>، <code>/settime</code>، <code>/autofill</code>، <code>/clearanswers</code>، <code>/lockanswers</code>، <code>/unlockanswers</code>، <code>/setscore</code>، <code>/doublepoints</code>، <code>/perfectround</code>، <code>/resetround</code>.</div>
-            <div><b>✨ خاصة:</b> <code>/copyplayer</code>، <code>/giftall</code>، <code>/luckyplayer</code>، <code>/comeback</code>، <code>/topplayer</code>، <code>/vipplayer</code>، <code>/customreward</code>، <code>/restoreplayer</code>.</div>
-            <div><b>مثال:</b> <code>/setcoins 5000</code> أو <code>/setxp 25000</code> أو <code>/setletter م</code> أو <code>/addtime 30</code>. اللاعب المستهدف هو المحدد بالأعلى.</div>
-          </div>
-        </details>
+        <div class="owner-section-title">🎮 التحكم في الجولة</div>
+        <div class="owner-command-grid">
+          <button type="button" class="owner-action-btn" data-owner-command="/setletter" data-owner-prompt="text" data-owner-label="اكتب الحرف الجديد">🔤 تغيير الحرف</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/skipround">⏭️ تخطي الجولة</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/addtime" data-owner-prompt="amount">⏱️ إضافة وقت</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/settime" data-owner-prompt="amount">🕒 ضبط وقت الجولة</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/autofill">✨ إكمال الإجابات</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/clearanswers">🧹 مسح الإجابات</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/lockanswers">🔒 قفل الخانات</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/unlockanswers">🔓 فتح الخانات</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/setscore" data-owner-prompt="amount">🎯 ضبط النقاط</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/doublepoints">✖️ مضاعفة النقاط</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/perfectround">💯 جولة مثالية</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/resetround">🔄 تصفير الجولة</button>
+        </div>
+        <div class="owner-section-title">✨ أوامر خاصة</div>
+        <div class="owner-command-grid">
+          <button type="button" class="owner-action-btn" data-owner-command="/copyplayer">📋 نسخ إجابات اللاعب</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/giftall">🎁 هدية لكل اللاعبين</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/luckyplayer">🍀 اللاعب المحظوظ</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/comeback">🔥 مكافأة العودة</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/topplayer">🥇 تحديث ترتيب العملات</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/vipplayer">👑 منح VIP</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/customreward" data-owner-prompt="amount">🎉 مكافأة مخصصة</button>
+          <button type="button" class="owner-action-btn" data-owner-command="/restoreplayer">🛠️ استعادة اللاعب</button>
+        </div>
+        <div id="owner-command-output" class="owner-command-output" aria-live="polite">اختر أمراً من الأزرار لتنفيذه.</div>
       </div>
 
       <div class="owner-target-box" style="display:grid;gap:8px;">
@@ -5940,8 +5969,7 @@ switchPlayMode('lan');
   grantPowerBtn?.addEventListener('click', applyGrantPower);
   grantTitleBtn?.addEventListener('click', applyGrantTitle);
 
-  const commandInput = document.getElementById('owner-command-input');
-  const commandRun = document.getElementById('owner-command-run');
+  const commandButtons = Array.from(document.querySelectorAll('[data-owner-command]'));
   const commandOutput = document.getElementById('owner-command-output');
 
   function ownerSay(message, bad = false) {
@@ -6130,22 +6158,33 @@ switchPlayMode('lan');
         throw new Error(cmd ? `الأمر غير معروف: ${cmd}. اكتب /help لعرض القائمة.` : 'اكتب أمراً أولاً.');
     }
   }
-  async function submitOwnerCommand() {
-    const raw = commandInput?.value || '';
-    if (!raw.trim()) return;
-    if (commandRun) commandRun.disabled = true;
+  async function executeOwnerButton(button) {
+    if (!button || button.disabled) return;
+    const command = button.dataset.ownerCommand;
+    const promptType = button.dataset.ownerPrompt;
+    let value = '';
+    if (promptType) {
+      const label = button.dataset.ownerLabel || (promptType === 'amount' ? 'اكتب القيمة المطلوبة' : 'اكتب القيمة');
+      const entered = window.prompt(label);
+      if (entered === null) return;
+      value = String(entered).trim();
+      if (!value) { ownerSay('❌ يجب إدخال قيمة لتنفيذ هذا الأمر.', true); return; }
+      if (promptType === 'amount' && (!Number.isFinite(Number(value)) || Number(value) < 0)) {
+        ownerSay('❌ أدخل رقماً صحيحاً أكبر من أو يساوي صفر.', true); return;
+      }
+    }
+    const raw = `${command}${value ? ' ' + value : ''}`;
+    commandButtons.forEach(btn => btn.disabled = true);
     ownerSay('⏳ جارٍ تنفيذ الأمر...');
     try {
       await runOwnerCommand(raw);
-      if (commandInput) commandInput.value = '';
     } catch (err) {
       ownerSay(`❌ ${err?.message || 'حدث خطأ أثناء تنفيذ الأمر.'}`, true);
     } finally {
-      if (commandRun) commandRun.disabled = false;
+      commandButtons.forEach(btn => btn.disabled = false);
     }
   }
-  commandRun?.addEventListener('click', submitOwnerCommand);
-  commandInput?.addEventListener('keydown', e => { if (e.key === 'Enter') submitOwnerCommand(); });
+  commandButtons.forEach(button => button.addEventListener('click', () => executeOwnerButton(button)));
 })();
 </script>
 
